@@ -111,7 +111,7 @@ static NSArray<NSString *> *crashlog_thread(NSArray<NSString *> *threads, BOOL (
             if ([l hasPrefix:@"    last Windows calls"]) break;
             BOOL frame = [l hasPrefix:@"      "];
             if (frame && frames++ >= CRASHLOG_FRAMES) continue;
-            [out addObject:l];
+            [out addObject:l.length > 160 ? [[l substringToIndex:160] stringByAppendingString:@"…"] : l];
         }
         return out;
     }
@@ -156,6 +156,7 @@ static NSString *crashlog_system_summary_for(NSString *name, NSDate *when)
             NSDictionary *fr = frames[i]; NSInteger ii = [fr[@"imageIndex"] isKindOfClass:NSNumber.class] ? [fr[@"imageIndex"] integerValue] : -1;
             NSString *image = ii >= 0 && ii < (NSInteger)images.count && [images[ii][@"name"] isKindOfClass:NSString.class] ? images[ii][@"name"] : @"?";
             NSString *sym = [fr[@"symbol"] isKindOfClass:NSString.class] ? fr[@"symbol"] : [NSString stringWithFormat:@"0x%llx", [fr[@"imageOffset"] unsignedLongLongValue]];
+            if (sym.length > 96) sym = [[sym substringToIndex:96] stringByAppendingString:@"…"];   /* (C++ names can run to thousands) */
             [lines addObject:[NSString stringWithFormat:@"  %lu  %@  %@ + %lld", (unsigned long)i, image, sym, [fr[@"symbolLocation"] longLongValue]]];
         }
     }
