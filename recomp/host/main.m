@@ -486,7 +486,7 @@ static void type_text(NSString *text)
 @end
 
 /* After a crash: say so, and offer the report (not in test mode). */
-static void show_report_alert(NSString *title, NSString *path)
+static void show_report_alert_plain(NSString *title, NSString *path)
 {
     NSAlert *al = [NSAlert new]; al.alertStyle = NSAlertStyleWarning; al.messageText = title;
     al.informativeText = [NSString stringWithFormat:@"A report was saved:\n%@\n\nIt says what the game was doing, so the problem can be found and fixed.", path];
@@ -494,6 +494,10 @@ static void show_report_alert(NSString *title, NSString *path)
     [NSApp activateIgnoringOtherApps:YES];
     if ([al runModal] == NSAlertFirstButtonReturn) [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
 }
+#define CRASHLOG_GAME @"Dungeon Siege"
+#define CRASHLOG_REPO @"Joshspeakman/dungeon-siege-macos"
+#define CRASHLOG_OPTIONS @[@"resolution", @"interfaceSize", @"frameRate", @"notch"]
+#include "crash_log.m"   /* the crash log (launcher option "Keep a crash log"): show_report_alert */
 /* The Dungeon Siege Benchmark (the launch window's Game: Benchmark, DS_BENCHMARK=1): the game writes each frame's time to
  * Logs/fps.log; after the run it is kept in <data>/Benchmarks with a summary (average, median, 1% low, worst frame) and
  * the settings it ran with. */
@@ -533,7 +537,7 @@ static void *game_thread(void *arg)
     uint32_t code = w32_run(msg, sizeof msg);
     fprintf(stderr, "DungeonSiegeNative: game ended: %s\n", msg);
     game_running = 0;
-    const char *rp = !strncmp(msg, "fault", 5) ? w32_crash_last_path() : 0;
+    const char *rp = !strncmp(msg, "fault", 5) ? w32_crash_last_path() : crashlog_unreported(msg);
     NSString *path = rp ? @(rp) : nil, *bsum = nil, *bpath = nil;
     if (bench_data[0] && !path) { NSString *s = nil; bpath = bench_finish(&s); bsum = s; fprintf(stderr, "DungeonSiegeNative: benchmark: %s%s%s\n", bsum.UTF8String, bpath ? "\n  saved to " : "", bpath ? bpath.UTF8String : ""); }
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -666,7 +670,7 @@ int main(int argc, char **argv)
             if (dd && atof(dd) > 100.5) { w32_draw_distance = (float)(atof(dd) / 100.0); w32_hide_seefar = 1;
                 fprintf(stderr, "DungeonSiegeNative: draw distance %.0f%% (an installed SeeFar mod is ignored)\n", atof(dd)); }
         }
-        w32_crash_init(data, DS_BUILD); w32_crash_thread("macOS UI thread");
+        w32_crash_init(data, DS_BUILD); crashlog_init(data); w32_crash_thread("macOS UI thread");
         NSSetUncaughtExceptionHandler(on_objc_exception);
         ensure_resolution(drive_c);
         test_mode = getenv("DS_TEST") && atoi(getenv("DS_TEST"));

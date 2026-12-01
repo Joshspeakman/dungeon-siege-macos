@@ -328,6 +328,16 @@ Open issues: [github.com/Joshspeakman/dungeon-siege-macos/issues](https://github
 - **An update fails:** read `update.log` in the data folder; updating by hand (`git pull` and the same `install.sh`
   command) lets you retry with the original options; it can still fail if the build fails.
 
+## Crash log
+
+The launch window's **Crash Log** setting ("Keep a crash log") is on unless you turn it off. When the game stops
+unexpectedly, a short log is saved in the data folder's `crash-logs` folder (the newest 20 are kept) and shown to you,
+with Copy, Show the file and **Send report…**. It holds the game and its build, how it ended, where it stopped, your
+macOS version and Mac model, the display options and the end of the session log. Nothing personal is collected: the
+home folder, account and computer names, drive names and network addresses are removed, and no files or game media are
+included. Nothing is sent on its own: Send report opens a GitHub issue page with the text filled in, which you read and
+submit yourself (it needs a GitHub account). With the setting off, crashes are handled as before.
+
 ## How it works
 
 `install.sh` checks that the executable is the GOG or Steam 1.11.1 build, then:

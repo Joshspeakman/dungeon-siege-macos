@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include "crash_log.h"
 
 // ---------------------------------------------------------------- reading textures from a tank (.dsres) archive
 static NSData *tank_read(NSString *tankPath, NSString *want)
@@ -175,7 +176,7 @@ static NSImage *ready(NSImage *img, CGFloat maxw)
  * for Quit and Play. The Game row is two cards (the game, the Test Lab); each group of settings is a tile (Display,
  * Graphics, Audio, Online, Updates) that opens as a panel over the window, with Back where Quit was. */
 @interface DSSection : NSObject
-@property NSString *title; @property NSArray<DSRow *> *rows;
+@property NSString *title; @property NSArray<DSRow *> *rows; @property NSString *caption;   /* (caption: a paragraph under the rows) */
 @property (copy) void (^activate)(void); @property (copy) NSString *(^summary)(void);
 @end
 @implementation DSSection @end
@@ -704,6 +705,10 @@ static int frames_drawn;   /* (DS_LAUNCHER_TIMING: frames a second, in the windo
             draw_text(ch[@"note"] ?: @"", book(12, YES), dim(), NSMakeRect(NSMaxX(r) - 360, r.origin.y + 38, 360, 18), NSTextAlignmentCenter, nil);
             if (k + 1 < (NSInteger)self.rows.count) { [rgb(0.55, 0.38, 0.2, 0.35) setFill]; NSRectFillUsingOperation(NSMakeRect(r.origin.x, NSMaxY(r) + 3, r.size.width, 1), NSCompositingOperationSourceOver); }
         }
+        NSString *cap = self.sections[self.open].caption;
+        if (cap.length && self.rows.count) { NSRect last = [self rowRect:(NSInteger)self.rows.count - 1];
+            [cap drawWithRect:NSMakeRect(last.origin.x, NSMaxY(last) + 22, last.size.width, 120) options:NSStringDrawingUsesLineFragmentOrigin
+                   attributes:@{NSFontAttributeName: book(14, NO), NSForegroundColorAttributeName: parchment()}]; }
     }
     [self drawButton:self.quitRect title:top ? @"QUIT" : @"BACK" code:top ? HIT_QUIT : HIT_BACK primary:NO];
     NSString *hint = self.note.length ? self.note : !top ? @"Left and right change a row  ·  up and down move  ·  Esc goes back"
@@ -1376,12 +1381,15 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     DSSection *audio = [DSSection new]; audio.title = @"Audio"; audio.rows = @[eaxRow];
     audio.summary = ^NSString * { return eaxRow.choices[eaxRow.index][@"label"]; };
     DSSection *display = [DSSection new], *graphics = [DSSection new], *modsSec = [DSSection new], *updSec = [DSSection new];
+    DSRow *crashRow = [DSRow new]; crashRow.title = @"Crash Log"; crashRow.choices = crashlog_choices(); crashRow.index = crashlog_pref_on(saved) ? 0 : 1;
+    DSSection *crashSec = [DSSection new]; crashSec.title = @"Crash Log"; crashSec.rows = @[crashRow]; crashSec.caption = CRASHLOG_CAPTION;
+    crashSec.summary = ^NSString * { return crashRow.index ? @"Off · No log is kept" : @"On · Nothing personal; sent only if you choose"; };
     display.title = @"Display"; display.rows = notch_height() > 0 ? @[res, ui, notch, fps, dist, gam] : @[res, ui, fps, dist, gam];
     graphics.title = @"Graphics"; graphics.rows = @[flt, det, gsh, shd, she];
     modsSec.title = @"Mods"; modsSec.summary = ^NSString * { return mods.choices[mods.index][@"label"]; };
     updSec.title = @"Updates"; updSec.summary = ^NSString * { NSDictionary *c = upd.choices[upd.index]; return [c[@"note"] length] ? [NSString stringWithFormat:@"%@ · %@", c[@"label"], c[@"note"]] : c[@"label"]; };
     DSLaunchView *v = [[DSLaunchView alloc] initWithFrame:NSMakeRect(0, 0, 980, 660)];
-    v.top = @[mode]; v.sections = @[display, graphics, audio, modsSec, updSec]; v.open = -1; v.hover = v.pressed = HIT_NONE;
+    v.top = @[mode]; v.sections = @[display, graphics, audio, modsSec, updSec, crashSec]; v.open = -1; v.hover = v.pressed = HIT_NONE;
     __weak DSLaunchView *wv = v; __weak DSRow *wu = upd;
     void (^check)(void) = ^{
         if (!updater) return;
@@ -1548,7 +1556,8 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     NSString *nv = notch.choices[notch.index][@"value"], *uv = ui.choices[ui.index][@"value"];
     [@{@"interfaceSize": uv, @"resolution": rv, @"viewDistance": dv, @"frameRate": fv, @"mode": mv, @"shadowDetail": sdv, @"shadowEdges": sev, @"notch": nv,
        mods_key(NO): onBase.allObjects, mods_key(YES): onLoa.allObjects,
-       [mods_key(NO) stringByAppendingString:@"Seen"]: seenBase, [mods_key(YES) stringByAppendingString:@"Seen"]: seenLoa, @"modsWarned": warned} writeToFile:plistPath atomically:YES];
+       [mods_key(NO) stringByAppendingString:@"Seen"]: seenBase, [mods_key(YES) stringByAppendingString:@"Seen"]: seenLoa, @"modsWarned": warned,
+       CRASHLOG_KEY: crashRow.choices[crashRow.index][@"value"]} writeToFile:plistPath atomically:YES];
     apply(rv, dv, fv, mv, data, modFiles()); apply_shadows(sdv, sev); apply_notch(nv); apply_ui(rv, uv);
     return 1;
 }
