@@ -19,6 +19,8 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 #include "crash_log.h"
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"   /* (each host uses some of these) */
 
 #ifndef CRASHLOG_GAME
 #error "define CRASHLOG_GAME before including crash_log.m"
@@ -175,7 +177,7 @@ static NSString *crashlog_options(NSString *data)
 /* The report's head: the game, its build, the Mac and the options, then how it ended. */
 static NSMutableArray<NSString *> *crashlog_head(NSString *build, NSString *options, NSString *ended)
 {
-    return [NSMutableArray arrayWithObjects:CRASHLOG_GAME @": crash report", @"",
+    return [NSMutableArray arrayWithObjects:[CRASHLOG_GAME stringByAppendingString:@": crash report"], @"",
         [@"Game: " stringByAppendingString:CRASHLOG_GAME], [@"Build: " stringByAppendingString:build ?: @"unknown"],
         [NSString stringWithFormat:@"macOS: %@ (%@)", crashlog_sysctl("kern.osproductversion"), crashlog_sysctl("kern.osversion")],
         [NSString stringWithFormat:@"Mac: %@ (%@)", crashlog_sysctl("hw.model"), crashlog_sysctl("machdep.cpu.brand_string")],
@@ -357,3 +359,4 @@ static const char *crashlog_unreported(const char *msg)
     return w32_crash_report("crash", why, 0, 0);
 }
 #endif
+#pragma clang diagnostic pop
