@@ -113,7 +113,7 @@ For a source build, pick one; each is a single `install.sh` command.
 | You have | Command |
 |---|---|
 | The GOG game installed somewhere (copied from a PC, GOG Galaxy, an old CrossOver or Wine install) | `./install.sh --game-dir "/path/to/Dungeon Siege"` (the folder that holds `DungeonSiege.exe`) |
-| The GOG offline installer, `setup_dungeon_siege_*.exe`, from your GOG library | `./install.sh --gog-installer ~/Downloads/setup_dungeon_siege_*.exe` (needs `innoextract`; the game is unpacked into the data folder) |
+| The GOG offline installer, `setup_dungeon_siege_*.exe`, from your GOG library | `./install.sh --gog-installer ~/Downloads/setup_dungeon_siege_*.exe` (needs `innoextract`; the game is unpacked into the data folder). GOG's current installer, `setup_dungeon_siege_1.11.1_amd_rdna_fix_(52932)`, comes as an `.exe` and a `-1.bin`: keep both in one folder under GOG's names and give only the `.exe`; nothing needs joining |
 | The Steam edition | In Steam on the Mac, open the console (`steam://open/console`) and run `download_depot 39190 39191`; then `./install.sh --steam` (or `./install.sh --steam "/path/to/the/downloaded/folder"`). The download is copied into the data folder. |
 | A backup made with `--save-collection` | `./install.sh --collection "/path/to/the/collection"` |
 
@@ -187,6 +187,8 @@ menu art. Choose and press **Play** (or Return); every choice is remembered.
   Play, so the in-game Video page needn't be used.
 - **Audio:** Environmental Audio → Standard or EAX. EAX uses the game's environmental settings for native Core Audio reverb and positional effects.
 - **Mods:** a tick list per game, and an *Open Mods Folder* button ([docs/MODS.md](docs/MODS.md)).
+  Before playing, the launcher checks your saves: if one was made with a mod that is now off or no longer installed
+  (loading it without the mod can crash the game), it says which, and offers to turn them back on.
 - **Updates:** see below.
 
 The full table of settings and their choices is in [docs/INSTALL.md](docs/INSTALL.md#playing).
@@ -327,6 +329,16 @@ Open issues: [github.com/Joshspeakman/dungeon-siege-macos/issues](https://github
   `DS_NO_LAUNCHER=1 "$HOME/Applications/Dungeon Siege Native.app/Contents/MacOS/launcher"`.
 - **An update fails:** read `update.log` in the data folder; updating by hand (`git pull` and the same `install.sh`
   command) lets you retry with the original options; it can still fail if the build fails.
+
+## Crash log
+
+The launch window's **Crash Log** setting ("Keep a crash log") is on unless you turn it off. When the game stops
+unexpectedly, a short log is saved in the data folder's `crash-logs` folder (the newest 20 are kept) and shown to you,
+with Copy, Show the file and **Send report…**. It holds the game and its build, how it ended, where it stopped, your
+macOS version and Mac model, the display options and the end of the session log. Nothing personal is collected: the
+home folder, account and computer names, drive names and network addresses are removed, and no files or game media are
+included. Nothing is sent on its own: Send report opens a GitHub issue page with the text filled in, which you read and
+submit yourself (it needs a GitHub account). With the setting off, crashes are handled as before.
 
 ## How it works
 

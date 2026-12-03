@@ -3,6 +3,7 @@
 // (src/renderer), and input (mouse/keyboard -> Windows messages and key state, relative mouse like the original).
 //   DungeonSiegeNative --exe <DungeonSiege.exe> --game <game folder> --data <folder for C: and saved files>
 #import <AppKit/AppKit.h>
+#import <GameController/GameController.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #ifndef DS_BUILD
@@ -485,7 +486,7 @@ static void type_text(NSString *text)
 @end
 
 /* After a crash: say so, and offer the report (not in test mode). */
-static void show_report_alert(NSString *title, NSString *path)
+static void show_report_alert_plain(NSString *title, NSString *path)
 {
     NSAlert *al = [NSAlert new]; al.alertStyle = NSAlertStyleWarning; al.messageText = title;
     al.informativeText = [NSString stringWithFormat:@"A report was saved:\n%@\n\nIt says what the game was doing, so the problem can be found and fixed.", path];
@@ -493,6 +494,10 @@ static void show_report_alert(NSString *title, NSString *path)
     [NSApp activateIgnoringOtherApps:YES];
     if ([al runModal] == NSAlertFirstButtonReturn) [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
 }
+#define CRASHLOG_GAME @"Dungeon Siege"
+#define CRASHLOG_REPO @"Joshspeakman/dungeon-siege-macos"
+#define CRASHLOG_OPTIONS @[@"resolution", @"interfaceSize", @"frameRate", @"notch"]
+#include "crash_log.m"   /* the crash log (launcher option "Keep a crash log"): show_report_alert */
 /* The Dungeon Siege Benchmark (the launch window's Game: Benchmark, DS_BENCHMARK=1): the game writes each frame's time to
  * Logs/fps.log; after the run it is kept in <data>/Benchmarks with a summary (average, median, 1% low, worst frame) and
  * the settings it ran with. */
@@ -532,7 +537,7 @@ static void *game_thread(void *arg)
     uint32_t code = w32_run(msg, sizeof msg);
     fprintf(stderr, "DungeonSiegeNative: game ended: %s\n", msg);
     game_running = 0;
-    const char *rp = !strncmp(msg, "fault", 5) ? w32_crash_last_path() : 0;
+    const char *rp = !strncmp(msg, "fault", 5) ? w32_crash_last_path() : crashlog_unreported(msg);
     NSString *path = rp ? @(rp) : nil, *bsum = nil, *bpath = nil;
     if (bench_data[0] && !path) { NSString *s = nil; bpath = bench_finish(&s); bsum = s; fprintf(stderr, "DungeonSiegeNative: benchmark: %s%s%s\n", bsum.UTF8String, bpath ? "\n  saved to " : "", bpath ? bpath.UTF8String : ""); }
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -600,6 +605,29 @@ static int bundle_launch(const char *argv0, const char **exe, const char **game,
     return 1;
 }
 
+/* Quick exit from a controller (with Command-Q and the game's own Quit menu): View + Menu held for 1.5 s quits, from
+ * any controller, in any game or menu. DS_QA_QUIT=hold (development) holds it 3 s after start. */
+static void quick_exit_watch(void)
+{
+    static dispatch_source_t t; static double since; static int qa = -1;
+    if (t) return;
+    if (qa < 0) qa = getenv("DS_QA_QUIT") && !strcmp(getenv("DS_QA_QUIT"), "hold");
+    double start = CACurrentMediaTime();
+    t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(t, DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC, 10 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(t, ^{
+        int held = qa && CACurrentMediaTime() - start >= 3;
+        for (GCController *c in GCController.controllers) {
+            GCExtendedGamepad *g = c.extendedGamepad;
+            if (g && g.buttonMenu.pressed && g.buttonOptions.pressed) held = 1;
+        }
+        if (!held) { since = 0; return; }
+        if (!since) since = CACurrentMediaTime();
+        else if (CACurrentMediaTime() - since >= 1.5) { fprintf(stderr, "host: quick exit (View + Menu held)\n"); [NSApp terminate:nil]; }
+    });
+    dispatch_resume(t);
+}
+
 int main(int argc, char **argv)
 {
     @autoreleasepool {
@@ -626,7 +654,7 @@ int main(int argc, char **argv)
         init_keymap();
         {   /* the launch window (resolution, view distance, frame rate) unless in test mode */
             int ds_launcher_run(const char *game_dir, const char *data_dir);
-            if (!getenv("DS_TEST") || getenv("DS_LAUNCHER_SHOT")) {
+            if (!getenv("DS_TEST") || getenv("DS_LAUNCHER_SHOT") || getenv("DS_LAUNCHER_PLAY")) {   /* (DS_LAUNCHER_PLAY: tests of its Play) */
                 [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
                 if (!ds_launcher_run(game, data)) return 0;
             }
@@ -642,13 +670,13 @@ int main(int argc, char **argv)
             if (dd && atof(dd) > 100.5) { w32_draw_distance = (float)(atof(dd) / 100.0); w32_hide_seefar = 1;
                 fprintf(stderr, "DungeonSiegeNative: draw distance %.0f%% (an installed SeeFar mod is ignored)\n", atof(dd)); }
         }
-        w32_crash_init(data, DS_BUILD); w32_crash_thread("macOS UI thread");
+        w32_crash_init(data, DS_BUILD); crashlog_init(data); w32_crash_thread("macOS UI thread");
         NSSetUncaughtExceptionHandler(on_objc_exception);
         ensure_resolution(drive_c);
         test_mode = getenv("DS_TEST") && atoi(getenv("DS_TEST"));
         if (test_mode) parse_script();
 
-        [NSApplication sharedApplication]; [NSApp setActivationPolicy:test_mode ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
+        [NSApplication sharedApplication]; [NSApp setActivationPolicy:test_mode ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular]; quick_exit_watch();
         AppDelegate *del = [AppDelegate new]; NSApp.delegate = del;
         NSMenu *bar = [NSMenu new], *appm = [NSMenu new]; NSMenuItem *it = [NSMenuItem new]; it.submenu = appm; [bar addItem:it];
         [appm addItemWithTitle:@"Quit Dungeon Siege" action:@selector(terminate:) keyEquivalent:@"q"]; NSApp.mainMenu = bar;
