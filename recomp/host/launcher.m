@@ -1468,8 +1468,11 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     void (^loadArt)(void) = ^{
         NSMutableArray<NSImage *> *sc = [NSMutableArray array];
         NSMutableDictionary<NSString *, NSImage *> *shotOf = [NSMutableDictionary dictionary];
-        for (int k = 1; k <= 5; k++) { NSImage *i = ready(pic([NSString stringWithFormat:@"store-shot-%d.jpg", k]), 1600); if (i) { [sc addObject:i]; shotOf[@(k).stringValue] = i; } }
-        NSImage *hero = pic(@"store-hero.jpg") ?: pic(@"banner.jpg");
+        for (int k = 1; k <= 5; k++) {   /* the store's full-size shots (1600 x 1200), else the older 1440 x 1080 ones */
+            NSImage *i = ready(pic([NSString stringWithFormat:@"store-shot-full-%d.jpg", k]) ?: pic([NSString stringWithFormat:@"store-shot-%d.jpg", k]), 1600);
+            if (i) { [sc addObject:i]; shotOf[@(k).stringValue] = i; }
+        }
+        NSImage *hero = pic(@"store-hero-2x.jpg") ?: pic(@"store-hero.jpg") ?: pic(@"banner.jpg");   /* (2x: 3840 x 1240) */
         if (hero) [sc insertObject:ready(hero, 2400) atIndex:MIN(sc.count, (NSUInteger)2)];
         if (!sc.count && wv.stone) [sc addObject:wv.stone];
         wv.scenes = sc; wv.banner = hero;
@@ -1485,18 +1488,18 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
         [wv setNeedsArt];
     };
     loadArt();
-    NSDictionary *store = @{@"store-hero.jpg": @"library_hero.jpg",
-                            @"store-shot-1.jpg": @"ss_dd8bd5ff0ba3c33cfa9f0a74e5a3d0531ba64338.1920x1080.jpg",
-                            @"store-shot-2.jpg": @"ss_3642cb7bd50fd9d4f5aed1e7ca9e0e1c607c2195.1920x1080.jpg",
-                            @"store-shot-3.jpg": @"ss_0211851b61994e08f197e59bca4e86137fadda44.1920x1080.jpg",
-                            @"store-shot-4.jpg": @"ss_eeec846a382308de971ba7f6778ef3856dad7087.1920x1080.jpg",
-                            @"store-shot-5.jpg": @"ss_1e5ec96cc9a619971aaede8ea471d325397cc3b1.1920x1080.jpg"};
+    /* (new names when the art changes, so players who have the older files get these too) */
+    NSDictionary *store = @{@"store-hero-2x.jpg": @"library_hero_2x.jpg",
+                            @"store-shot-full-1.jpg": @"ss_dd8bd5ff0ba3c33cfa9f0a74e5a3d0531ba64338.jpg",
+                            @"store-shot-full-2.jpg": @"ss_3642cb7bd50fd9d4f5aed1e7ca9e0e1c607c2195.jpg",
+                            @"store-shot-full-3.jpg": @"ss_0211851b61994e08f197e59bca4e86137fadda44.jpg",
+                            @"store-shot-full-4.jpg": @"ss_eeec846a382308de971ba7f6778ef3856dad7087.jpg",
+                            @"store-shot-full-5.jpg": @"ss_1e5ec96cc9a619971aaede8ea471d325397cc3b1.jpg"};
     BOOL (^fetchStore)(void) = ^BOOL {
         if (getenv("DS_LAUNCHER_OFFLINE") || getenv("DS_NO_DOWNLOADS")) return NO;
         __block BOOL got = NO;
         [store enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSString *file, BOOL *stop) {
             for (NSString *d in artDirs) if ([NSFileManager.defaultManager fileExistsAtPath:[d stringByAppendingPathComponent:name]]) return;
-            if ([name isEqual:@"store-hero.jpg"] && pic(@"banner.jpg")) return;
             NSString *base = [name isEqual:@"store-logo.png"] ? @"https://cdn.cloudflare.steamstatic.com/steam/apps/39190/" : @"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/39190/";
             NSURL *u = [NSURL URLWithString:[base stringByAppendingString:file]];
             dispatch_semaphore_t done = dispatch_semaphore_create(0); __block NSData *got1 = nil;
