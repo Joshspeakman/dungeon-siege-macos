@@ -204,7 +204,10 @@ static void surface_create(DSRRenderer *r, const uint32_t *p, uint32_t size)
         s->tex = [r->dev newTextureWithDescriptor:d];
     } else {
         MTLPixelFormat pf = fmt == 3 ? MTLPixelFormatDepth32Float : MTLPixelFormatBGRA8Unorm;
-        if (r->scale > 1 && (kind == 1 || kind == 2) && w == r->mode_w && h == r->mode_h) s->sc = r->scale;   /* the screen's targets */
+        /* the screen's targets, and the plain offscreen surfaces that fit the screen: the game copies parts of the screen
+         * into these and back (its cursor's save-under, 64x64 in a 128x128 surface), which at the game's own size would
+         * come back blurred, the patch around the cursor drawn smaller and larger again every frame */
+        if (r->scale > 1 && (((kind == 1 || kind == 2) && w == r->mode_w && h == r->mode_h) || (kind == 4 && r->mode_w && w <= r->mode_w && h <= r->mode_h))) s->sc = r->scale;
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pf width:(NSUInteger)lroundf(w * s->sc) height:(NSUInteger)lroundf(h * s->sc) mipmapped:NO];
         d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget; d.storageMode = MTLStorageModePrivate;   // XRGB targets: alpha is never read back as destination alpha
         s->tex = [r->dev newTextureWithDescriptor:d];
