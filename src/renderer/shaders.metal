@@ -152,7 +152,11 @@ vertex QOut vs_quad(uint vid [[vertex_id]], constant QUni &q [[buffer(0)]])
 }
 fragment float4 fs_quad(QOut in [[stage_in]], constant QUni &q [[buffer(0)]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]])
 {
-    return q.mode.x ? q.color : t.sample(s, in.uv);
+    if (q.mode.x) return q.color;
+    /* filtered (a copy scaled one way or the other): only the source rectangle's own texels, not a row or column beside
+     * it (the cursor's patch is 64x64 in a 128x128 surface, and the game's cursor is drawn over a 256x256 scratch) */
+    float2 h = 0.5 / float2(t.get_width(), t.get_height()), lo = min(q.src.xy, q.src.zw) + h, hi = max(lo, max(q.src.xy, q.src.zw) - h);
+    return t.sample(s, clamp(in.uv, lo, hi));
 }
 // Depth clear helper: writes a constant depth.
 struct ZOut { float4 pos [[position]]; };
