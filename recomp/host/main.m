@@ -564,13 +564,12 @@ static void *game_thread(void *arg)
 /* A report from the last session that nobody has seen yet (a crash, or a hang the user had to force-quit). */
 static void report_from_last_session(const char *data)
 {
-    NSString *dir = [NSString stringWithFormat:@"%s/CrashReports", data], *marker = [dir stringByAppendingPathComponent:@".last-shown"];
-    NSString *seen = [NSString stringWithContentsOfFile:marker encoding:NSUTF8StringEncoding error:nil] ?: @"";
-    NSString *newest = nil;
+    NSString *dir = [NSString stringWithFormat:@"%s/CrashReports", data], *newest = nil;   /* (this build's, not yet shown: crash_log.m) */
     for (NSString *f in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil])
-        if (([f hasPrefix:@"crash-"] || ([f hasPrefix:@"hang-"] && ![f hasPrefix:@"hang-recovered-"])) && (!newest || [f compare:newest] == NSOrderedDescending)) newest = f;
-    if (!newest || [newest compare:seen] != NSOrderedDescending) return;
-    [newest writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        if (([f hasPrefix:@"crash-"] || ([f hasPrefix:@"hang-"] && ![f hasPrefix:@"hang-recovered-"])) && (!newest || [f compare:newest] == NSOrderedDescending) &&
+            !crashlog_shown(dir, f) && crashlog_ours([dir stringByAppendingPathComponent:f], @(DS_BUILD))) newest = f;
+    if (!newest) return;
+    crashlog_mark_shown(dir, newest);
     show_report_alert([newest hasPrefix:@"hang-"] ? @"Last time, Dungeon Siege stopped responding." : @"Last time, Dungeon Siege stopped unexpectedly.",
                       [dir stringByAppendingPathComponent:newest]);
 }

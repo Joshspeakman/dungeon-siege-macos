@@ -458,6 +458,40 @@ static void crashlog_present_report(NSString *heading, NSString *text, NSString 
 }
 static void crashlog_present(NSString *heading, NSString *text, NSString *file) { crashlog_present_report(heading, text, nil, file); }
 
+/* Which runtime reports were shown: CrashReports/.last-shown, a mark on its first line (every report up to it counts as
+ * shown; an older file is only that line) and then one name a line. The Native and Nightly apps share the folder, so
+ * each looks only at reports its own build wrote (crashlog_ours) and marks only those: one never shows, or hides, the
+ * other's crash. */
+static NSArray<NSString *> *crashlog_shown_lines(NSString *dir)
+{
+    NSString *s = [NSString stringWithContentsOfFile:[dir stringByAppendingPathComponent:@".last-shown"] encoding:NSUTF8StringEncoding error:nil];
+    NSMutableArray *l = [[(s ?: @"") componentsSeparatedByString:@"\n"] mutableCopy];
+    while (l.count > 1 && ![l.lastObject length]) [l removeLastObject];
+    if (!l.count) [l addObject:@""];
+    return l;
+}
+static BOOL crashlog_shown(NSString *dir, NSString *f)
+{
+    NSArray<NSString *> *l = crashlog_shown_lines(dir);
+    if (l[0].length && [f compare:l[0]] != NSOrderedDescending) return YES;
+    return [[l subarrayWithRange:NSMakeRange(1, l.count - 1)] containsObject:f];
+}
+static void crashlog_mark_shown(NSString *dir, NSString *f)
+{
+    if (crashlog_shown(dir, f)) return;
+    NSMutableArray<NSString *> *l = [crashlog_shown_lines(dir) mutableCopy];
+    [l addObject:f]; while (l.count > 101) [l removeObjectAtIndex:1];    /* (the first line is the mark) */
+    [[[l componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"] writeToFile:[dir stringByAppendingPathComponent:@".last-shown"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+/* Whether this build wrote a runtime report ("build <id>;" in its SYSTEM part; a report without one counts as ours). */
+static BOOL crashlog_ours(NSString *report, NSString *build)
+{
+    NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:report]; NSData *d = [h readDataOfLength:16384]; [h closeFile];
+    NSString *s = d ? ([[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:d encoding:NSISOLatin1StringEncoding]) : nil;
+    NSRange r = s ? [s rangeOfString:@"  build "] : NSMakeRange(NSNotFound, 0); if (r.location == NSNotFound) return YES;
+    NSUInteger e = NSMaxRange(r); NSRange semi = [s rangeOfString:@";" options:0 range:NSMakeRange(e, MIN((NSUInteger)80, s.length - e))];
+    return semi.location == NSNotFound || [[s substringWithRange:NSMakeRange(e, semi.location - e)] isEqualToString:build];
+}
 /* The data folder from a report's path (<data>/CrashReports/<file>). */
 static NSString *crashlog_data(NSString *report) { return report.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent; }
 static BOOL crashlog_enabled(NSString *data)
@@ -482,7 +516,7 @@ static NSString *crashlog_show(NSString *title, NSString *report)
     NSArray *r = crashlog_report(@(DS_BUILD), crashlog_options(data), heading, full, ips ? crashlog_apple_text(ips, @(DS_BUILD)) : nil, nil);
     BOOL hang = [report.lastPathComponent hasPrefix:@"hang-"];
     NSString *file = crashlog_save(r[0], data, hang ? @"hang" : @"crash");
-    [report.lastPathComponent writeToFile:[report.stringByDeletingLastPathComponent stringByAppendingPathComponent:@".last-shown"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    crashlog_mark_shown(report.stringByDeletingLastPathComponent, report.lastPathComponent);
     crashlog_present_report(heading, r[0], r[1], file);
     return file;
 }
@@ -494,6 +528,10 @@ static NSString *crashlog_show(NSString *title, NSString *report)
  * waits for this one to end. If it crashed (the runtime's report of this run, or the report macOS wrote for this pid),
  * the watcher shows the crash log at once; if it ended normally, the watcher quits unseen. */
 static BOOL crashlog_watching;
+/* A normal end (exit(): Quit, the game's own exit) leaves CrashReports/.exited-<pid> for the watcher, which then knows
+ * there is no report from macOS to wait for; a crash on a signal never runs exit's handlers. */
+static char crashlog_exit_mark[1200];
+static void crashlog_exited(void) { if (*crashlog_exit_mark) { int fd = open(crashlog_exit_mark, O_WRONLY | O_CREAT, 0644); if (fd >= 0) close(fd); } }
 static void crashlog_setenv(NSMutableArray *env, NSString *k, NSString *v) { if (v.length) [env addObject:[NSString stringWithFormat:@"%@=%@", k, v]]; }
 static BOOL crashlog_watch(NSString *data, NSString *log, NSString *build, NSString *options)
 {
@@ -517,6 +555,12 @@ static BOOL crashlog_watch(NSString *data, NSString *log, NSString *build, NSStr
     for (int fd = 0; fd < 3; fd++) posix_spawn_file_actions_addopen(&fa, fd, "/dev/null", fd ? O_WRONLY : O_RDONLY, 0);
     char *argv[] = {exe, NULL}; pid_t w = 0;
     crashlog_watching = posix_spawn(&w, exe, &fa, &at, argv, envp) == 0;
+    if (crashlog_watching) {
+        NSString *dir = [data stringByAppendingPathComponent:@"CrashReports"];
+        [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        snprintf(crashlog_exit_mark, sizeof crashlog_exit_mark, "%s/.exited-%d", dir.fileSystemRepresentation, (int)getpid());
+        atexit(crashlog_exited);
+    }
     posix_spawn_file_actions_destroy(&fa); posix_spawnattr_destroy(&at);
     for (NSUInteger k = 0; k < env.count; k++) free(envp[k]); free(envp);
     return crashlog_watching;
@@ -524,15 +568,19 @@ static BOOL crashlog_watch(NSString *data, NSString *log, NSString *build, NSStr
 /* In the watcher: the process ended; its crash, if it crashed. */
 static void crashlog_watch_report(pid_t pid, NSString *name, NSDate *since, NSString *data, NSString *log, NSString *build, NSString *options)
 {
-    NSString *dir = [data stringByAppendingPathComponent:@"CrashReports"], *marker = [dir stringByAppendingPathComponent:@".last-shown"], *runtime = nil;
-    NSString *seen = [NSString stringWithContentsOfFile:marker encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    NSString *dir = [data stringByAppendingPathComponent:@"CrashReports"], *runtime = nil, *bld = build.length ? build : @(DS_BUILD);
+    NSString *exited = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@".exited-%d", (int)pid]];
+    BOOL normal_end = [NSFileManager.defaultManager fileExistsAtPath:exited];
+    [NSFileManager.defaultManager removeItemAtPath:exited error:nil];
     for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]) {   /* the runtime's report of this run */
-        if (!([f hasPrefix:@"crash-"] || ([f hasPrefix:@"hang-"] && ![f hasPrefix:@"hang-recovered-"])) || [f isEqualToString:seen]) continue;
+        if (!([f hasPrefix:@"crash-"] || ([f hasPrefix:@"hang-"] && ![f hasPrefix:@"hang-recovered-"])) || crashlog_shown(dir, f)) continue;
+        if (!crashlog_ours([dir stringByAppendingPathComponent:f], bld)) continue;
         NSDate *d = [NSFileManager.defaultManager attributesOfItemAtPath:[dir stringByAppendingPathComponent:f] error:nil].fileModificationDate;
         if (d && [d timeIntervalSinceDate:since] >= -1 && (!runtime || [f compare:runtime.lastPathComponent] == NSOrderedDescending)) runtime = [dir stringByAppendingPathComponent:f];
     }
     NSString *full = runtime ? ([NSString stringWithContentsOfFile:runtime encoding:NSUTF8StringEncoding error:nil] ?: [NSString stringWithContentsOfFile:runtime encoding:NSISOLatin1StringEncoding error:nil]) : nil;
     BOOL signal = !runtime || [full containsString:@"crashed:"] || [full containsString:@"(abort)"];
+    if (!runtime && normal_end) return;                              /* ended normally: no report from macOS to wait for */
     NSString *ips = nil;                                              /* macOS writes its report a moment after the end */
     for (int k = 0, tries = signal ? 40 : 6; k < tries && !(ips = crashlog_ips_path(name, pid, since)); k++) usleep(500000);
     if (!ips && !runtime) return;                                     /* ended normally */
@@ -541,7 +589,7 @@ static void crashlog_watch_report(pid_t pid, NSString *name, NSDate *since, NSSt
     NSArray<NSString *> *logLines = log.length ? [([NSString stringWithContentsOfFile:log encoding:NSUTF8StringEncoding error:nil] ?: @"") componentsSeparatedByString:@"\n"] : nil;
     NSArray *r = crashlog_report(build.length ? build : @(DS_BUILD), options, heading, full, ips ? crashlog_apple_text(ips, build) : nil, logLines);
     NSString *file = crashlog_save(r[0], data, hang && !ips ? @"hang" : @"crash");
-    if (runtime) [runtime.lastPathComponent writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if (runtime) crashlog_mark_shown(dir, runtime.lastPathComponent);
     [NSFileManager.defaultManager removeItemAtPath:[data stringByAppendingPathComponent:@"crash-logs/.session"] error:nil];
     if (getenv("CRASHLOG_WATCH_NO_WINDOW")) { printf("%s\n", file.UTF8String); return; }   /* (tests: the report only) */
     [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
