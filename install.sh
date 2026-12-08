@@ -222,14 +222,18 @@ fi
 if [ -n "$GOG_EXE" ]; then       # unpack the installer into the data folder; the app reads the game from there
   [ -f "$GOG_EXE" ] || { echo "no such file: $GOG_EXE"; exit 1; }
   command -v innoextract >/dev/null || { echo "innoextract is needed for --gog-installer: brew install innoextract"; exit 1; }
-  X="$DATA/gog-extract"; rm -rf "$X"; mkdir -p "$X"; echo "== unpacking $GOG_EXE"
+  # unpacked beside the last good unpacking and swapped in only when innoextract has finished, so a failed or
+  # interrupted unpacking leaves that one as it was
+  X="$DATA/gog-extract"; rm -rf "$X.new"; mkdir -p "$X.new"; echo "== unpacking $GOG_EXE"
   # GOG's offline installer can come in parts (setup_….exe plus setup_…-1.bin, …): innoextract reads the .bin parts
   # from beside the .exe by their names, so only the .exe is given; nothing needs joining.
-  innoextract --gog -s -d "$X" "$GOG_EXE" || {
+  innoextract --gog -s -d "$X.new" "$GOG_EXE" || {
+    rm -rf "$X.new"
     b="${GOG_EXE%.exe}"; missing=""; [ -f "$b-1.bin" ] || missing=" ($(basename "$b")-1.bin is not there)"
     echo "unpacking failed$missing: the installer's .bin parts have to be in the same folder as the .exe, with the"
     echo "names GOG gave them; give install.sh only the .exe. If they are there, download them again (a part may be incomplete)."
     exit 1; }
+  rm -rf "$X"; mv "$X.new" "$X"
   GAME="$(dirname "$(find "$X" -name DungeonSiege.exe -print -quit)")"
   [ -f "$GAME/DungeonSiege.exe" ] || { echo "DungeonSiege.exe not found in the installer"; exit 1; }
 fi
@@ -245,8 +249,11 @@ echo "== recompiling $EXE (a few minutes)"
 "$HERE/recomp/build.sh" "$EXE"
 "$HERE/recomp/tools/build_app.sh" "$HERE/recomp/work/full" >/dev/null
 
+# absolute and without a trailing slash before they are compared (is the game already the data folder's copy?) and
+# kept (the launcher and the updater use them from any working directory)
+mkdir -p "$DATA" "$APPS"; DATA="$(cd "$DATA" && pwd)"; APPS="$(cd "$APPS" && pwd)"; GAME="$(cd "$GAME" && pwd)"
 A="$APPS/$APP_NAME.app"; echo "== installing $A"
-mkdir -p "$APPS"; rm -rf "$A"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
+rm -rf "$A"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
 cp "$HERE/recomp/work/full/app/DungeonSiegeNative" "$HERE/recomp/work/full/app/shaders.metal" "$HERE/recomp/work/full/app/dsr_snapshot.bin" "$A/Contents/MacOS/"
 cp "$HERE/recomp/work/DungeonSiege.exe" "$A/Contents/Resources/DungeonSiege.exe"
 # The game is copied into the data folder (game-files) and the app reads it from there, so the folder it was installed
@@ -260,7 +267,6 @@ if [ -z "$IN_PLACE" ]; then case "$GAME/" in "$DATA"/*) ;; *)
   rm -rf "$GF"; mv "$GF.part" "$GF"
   echo "== the app reads the game from $GF: $GAME is no longer needed (delete it to free the space)"; GAME="$GF";;
 esac; fi
-mkdir -p "$DATA" "$APPS"; DATA="$(cd "$DATA" && pwd)"; APPS="$(cd "$APPS" && pwd)"; GAME="$(cd "$GAME" && pwd)"   # the updater keeps these, from any working directory
 Q_APPS=$(printf '%q' "$APPS")
 Q_GAME=$(printf '%q' "$GAME"); Q_DATA=$(printf '%q' "$DATA")      # shell-quoted: any folder name is only data
 # updates from the launcher: the branch this app follows (main, or nightly for Nightly), the commit it was built from and
