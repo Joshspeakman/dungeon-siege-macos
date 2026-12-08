@@ -51,6 +51,14 @@ static Sync *sync_locked(uint32_t h, int type)
     if (s) pthread_mutex_lock(&s->m);
     pthread_mutex_unlock(&hlock); return s;
 }
+void *w32_mapping_ref(uint32_t h)                                     /* a mapping handle's object, one more reference (files.c) */
+{
+    void mapping_retain(void *m);
+    pthread_mutex_lock(&hlock);
+    HObj *o = h_get(h, H_MAPPING); void *m = o ? o->p : 0;
+    if (m) mapping_retain(m);
+    pthread_mutex_unlock(&hlock); return m;
+}
 void *w32_thread_ref(uint32_t h)                                      /* release with w32_thread_release */
 {
     pthread_mutex_lock(&hlock);
