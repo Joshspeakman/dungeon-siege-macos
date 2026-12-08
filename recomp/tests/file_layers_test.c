@@ -59,12 +59,13 @@ int main(void)
     w32_process_heap = heap_create(0, 0); sp = vm_alloc(0, 1 << 20, 0x3000, 4); str_at = vm_alloc(0, 1 << 16, 0x3000, 4); buf_at = vm_alloc(0, 4096, 0x3000, 4);
     Ctx c = {.fs_base = w32_new_thread_teb(sp, sp + (1 << 20))};
     char root[] = "/tmp/native-file-layers-XXXXXX"; assert(mkdtemp(root));
-    snprintf(w32_game_dir, 1024, "%s/original", root); snprintf(w32_game_overlay, 1024, "%s/overlay", root);
+    /* the installed layout: the overlay <data>/game, the game copied into <data>/game-files (one name the other's prefix) */
+    snprintf(w32_game_dir, 1024, "%s/game-files", root); snprintf(w32_game_overlay, 1024, "%s/game", root);
     snprintf(w32_game_layer, 1024, "%s/layer", root); snprintf(w32_drive_c, 1024, "%s/drive_c", root);
     assert(!mkdir(w32_game_dir, 0700) && !mkdir(w32_game_overlay, 0700) && !mkdir(w32_game_layer, 0700) && !mkdir(w32_drive_c, 0700));
     assert(!mkdir(at(w32_game_dir, "Data"), 0700));
     put(at(w32_game_dir, "base.txt"), "base"); put(at(w32_game_dir, "keep.txt"), "keep"); put(at(w32_game_layer, "layer.txt"), "layer");
-    put(at(w32_game_dir, "Data/inside.txt"), "x");
+    put(at(w32_game_dir, "Data/inside.txt"), "x"); put(at(w32_game_dir, "stays.txt"), "s");
 
     /* copy-up: written whole, nothing left beside it; a copy that can't be made fails the open and leaves no file */
     uint32_t h = open_file(&c, "base.txt", 0xc0000000u, 3); assert(h != 0xffffffffu);
@@ -102,11 +103,15 @@ int main(void)
     assert(!strcmp(read_all(&c, "base.txt"), "new") && listed(&c, "*.txt", "base.txt"));
     /* an original never copied up, and the expansion layer's file: deleted the same way */
     assert(CALL(&c, imp_kernel32_DeleteFileA, gstr("KEEP.TXT")) == 1 && !visible(&c, "keep.txt") && !listed(&c, "*", "keep.txt"));
+    assert(exists(at(w32_game_dir, "keep.txt")));                        /* (hidden: the game folder's own file stays) */
     assert(CALL(&c, imp_kernel32_DeleteFileA, gstr("layer.txt")) == 1 && !visible(&c, "layer.txt") && exists(at(w32_game_layer, "layer.txt")));
     /* moving a copied-up file away leaves the original hidden */
     h = open_file(&c, "Data\\inside.txt", 0xc0000000u, 3); assert(h != 0xffffffffu); CALL(&c, imp_kernel32_CloseHandle, h);
     assert(CALL(&c, imp_kernel32_MoveFileA, gstr("Data\\inside.txt"), gstr("Data\\moved.txt")) == 1);
     assert(!visible(&c, "Data\\inside.txt") && !strcmp(read_all(&c, "Data\\moved.txt"), "x") && !listed(&c, "Data\\*", "inside.txt"));
+    /* a file only the game folder has is never moved out of it */
+    assert(CALL(&c, imp_kernel32_MoveFileA, gstr("stays.txt"), gstr("away.txt")) == 0 && err(&c) == 5);
+    assert(exists(at(w32_game_dir, "stays.txt")) && visible(&c, "stays.txt") && !visible(&c, "away.txt"));
     /* a game folder can't be removed from under its files; a folder of the game's own making can */
     assert(CALL(&c, imp_kernel32_RemoveDirectoryA, gstr("Data")) == 0 && err(&c) == 145 && visible(&c, "Data\\moved.txt"));
     assert(CALL(&c, imp_kernel32_CreateDirectoryA, gstr("Mine"), 0) == 1 && CALL(&c, imp_kernel32_RemoveDirectoryA, gstr("Mine")) == 1 && !visible(&c, "Mine"));
