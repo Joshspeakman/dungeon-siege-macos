@@ -91,6 +91,8 @@ struct dp8_conn {
     int closed_reason; int reported; uint32_t closed_at;
     struct dp8_conn *next;
 };
+/* a new frame's first timeout: two and a half round trips, at most the 5 s a resent frame's timeout is held to */
+static uint32_t first_rto(const dp8_conn *c) { uint32_t r = c->rtt * 5 / 2 + 100; return r > 5000 ? 5000 : r; }
 typedef struct Pend { struct Pend *next; dp8_conn *c; uint8_t user; size_t len; uint8_t data[]; } Pend;
 typedef struct Delayed { struct Delayed *next; uint32_t due; struct sockaddr_in to; size_t len; int k; uint8_t data[]; } Delayed;
 struct dp8_ep {
@@ -186,7 +188,7 @@ static void pump(dp8_conn *c)
         if (in_flight(c) == WINDOW - 2 || (last && !m->next)) cmd |= CMD_POLL;
         uint8_t seq = c->next_send++; Frame *f = &c->win[seq];
         free(f->buf); f->buf = malloc(4 + n); f->buf[0] = cmd; f->buf[1] = 0; memcpy(f->buf + 4, m->data + off, n); f->len = 4 + n;
-        f->retries = 0; f->acked = 0; f->rto = c->rtt * 5 / 2 + 100;
+        f->retries = 0; f->acked = 0; f->rto = first_rto(c);
         transmit(c, seq, 0);
         m->offset += n;
         if (!last) continue;
@@ -202,7 +204,7 @@ static void send_keepalive(dp8_conn *c, uint8_t ctl_extra)
 {
     uint8_t seq = c->next_send++; Frame *f = &c->win[seq];
     free(f->buf); f->buf = malloc(8); f->buf[0] = CMD_DATA | CMD_RELIABLE | CMD_SEQUENTIAL | CMD_POLL | CMD_NEW_MSG | CMD_END_MSG; f->buf[1] = CTL_KEEPALIVE | ctl_extra;
-    put32(f->buf + 4, c->sessid); f->len = 8; f->retries = 0; f->acked = 0; f->rto = c->rtt * 5 / 2 + 100;
+    put32(f->buf + 4, c->sessid); f->len = 8; f->retries = 0; f->acked = 0; f->rto = first_rto(c);
     if (ctl_extra & CTL_END_STREAM) { c->end_seq = seq; f->buf[1] = CTL_END_STREAM; f->len = 4; }   /* END_STREAM: no payload */
     transmit(c, seq, 0);
 }
@@ -221,19 +223,28 @@ static void conn_close(dp8_conn *c, int reason)
 /* acknowledgements from the remote side */
 static void handle_acks(dp8_conn *c, uint8_t nrcv, uint64_t sack)
 {
+    /* one round-trip sample per acknowledgement: the newest frame it acknowledges for the first time, cumulatively or
+     * selectively, that was sent once (Karn). Timing a frame only at the cumulative acknowledgement counted the wait for
+     * a lost frame before it to be resent, and one whose own acknowledgement was lost the wait for the next: under loss
+     * the estimate (and with it every timeout, the disconnect's included) climbed to seconds. Samples are held to 2 s. */
+    uint32_t sample = UINT32_MAX;
     for (int i = 0; i < 256; i++) {
         Frame *f = &c->win[i]; if (!f->buf) continue;
         uint8_t seq = (uint8_t)i, d = (uint8_t)(c->next_send - seq);                   /* how far behind next_send */
         if (d == 0 || d > WINDOW) continue;                                             /* not in flight */
         if ((uint8_t)(nrcv - seq) >= 1 && (uint8_t)(nrcv - seq) <= WINDOW && (uint8_t)(c->next_send - nrcv) < WINDOW + 1) {   /* seq < nrcv */
-            if (!f->retries) { uint32_t s = dp8_tick() - f->sent; c->rtt = (c->rtt * 7 + s) / 8; if (s > c->st_rtt_max) c->st_rtt_max = s; }
+            if (!f->retries && !f->acked) { uint32_t s = dp8_tick() - f->sent; if (s < sample) sample = s; if (s > c->st_rtt_max) c->st_rtt_max = s; }
             if (c->end_sent && seq == c->end_seq) c->end_seq_acked = 1;
             free(f->buf); f->buf = 0;
         } else {
             uint8_t k = (uint8_t)(seq - nrcv - 1);
-            if (k < 64 && (sack >> k) & 1) f->acked = 1;
+            if (k < 64 && (sack >> k) & 1) {
+                if (!f->retries && !f->acked) { uint32_t s = dp8_tick() - f->sent; if (s < sample) sample = s; if (s > c->st_rtt_max) c->st_rtt_max = s; }
+                f->acked = 1;
+            }
         }
     }
+    if (sample != UINT32_MAX) c->rtt = (c->rtt * 7 + (sample > 2000 ? 2000 : sample)) / 8;
 }
 /* [MC-DPL8R] 2.2.3: 1-32 two-byte headers {bSize, bCommand} (the last with END_COALESCE, padded to 4 bytes), then the
  * payloads, each but the last padded to 4 bytes; sizes are 11 bits (BIG_1..3 in bCommand). Returns the payload count. */

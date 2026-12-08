@@ -69,19 +69,19 @@ IMPL(kernel32, ExitThread)
 }
 IMPL(kernel32, ResumeThread)
 {
-    HObj *o = h_get(ARG(0), H_THREAD); if (!o) RET(0xffffffffu, 1);
-    ThreadObj *t = o->p; pthread_mutex_lock(&t->s.m);
+    ThreadObj *t = w32_thread_ref(ARG(0)); if (!t) RET(0xffffffffu, 1);      /* (kept while in use: CloseHandle may run) */
+    pthread_mutex_lock(&t->s.m);
     uint32_t prev = t->suspended;
     if (t->suspended && !w32_deterministic) { t->suspended--; pthread_cond_broadcast(&t->s.cv); }
-    pthread_mutex_unlock(&t->s.m);
+    pthread_mutex_unlock(&t->s.m); w32_thread_release(t);
     RET(prev, 1);
 }
 IMPL(kernel32, SuspendThread) { fprintf(stderr, "w32: SuspendThread of a running thread is not supported\n"); RET(0, 1); }
 IMPL(kernel32, TerminateThread) { fprintf(stderr, "w32: TerminateThread not supported\n"); RET(0, 2); }
 IMPL(kernel32, GetExitCodeThread)
 {
-    HObj *o = h_get(ARG(0), H_THREAD); if (!o) RET(0, 2);
-    ThreadObj *t = o->p; pthread_mutex_lock(&t->s.m); uint32_t code = t->exit_code; pthread_mutex_unlock(&t->s.m);
+    ThreadObj *t = w32_thread_ref(ARG(0)); if (!t) RET(0, 2);
+    pthread_mutex_lock(&t->s.m); uint32_t code = t->exit_code; pthread_mutex_unlock(&t->s.m); w32_thread_release(t);
     rt_w32(G_MEM, ARG(1), code); RET(1, 2);
 }
 
