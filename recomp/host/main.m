@@ -13,6 +13,10 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <mach/mach_time.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <unistd.h>
+#include <sys/file.h>
 #import "../../src/renderer/renderer.h"
 #include "../../src/dsr/dsr_proto.h"
 #include "../../src/dsr/dsr_shm.h"
@@ -628,6 +632,35 @@ static void quick_exit_watch(void)
     dispatch_resume(t);
 }
 
+/* One copy at a time on a data folder: the Native and Nightly apps share one, and two copies writing the same saves,
+ * settings and mods would each overwrite what the other wrote. The lock is on <data>/.lock and is held while this
+ * process lives: the system lets it go when the process ends, a crash included, and it is closed on exec, so nothing
+ * this process starts keeps it. A copy that is just ending (an update restarting the app) is waited for a few seconds. */
+static int data_lock(const char *data)
+{
+    [NSFileManager.defaultManager createDirectoryAtPath:@(data) withIntermediateDirectories:YES attributes:nil error:nil];
+    char p[1100]; snprintf(p, sizeof p, "%s/.lock", data);
+    int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0) { fprintf(stderr, "DungeonSiegeNative: no lock on the data folder (%s: %s)\n", p, strerror(errno)); return 1; }
+    for (int k = 0; k < 40; k++) {                                   /* up to 4 seconds */
+        if (!flock(fd, LOCK_EX | LOCK_NB)) return 1;                     /* (fd stays open: the lock lasts as long as the process) */
+        if (errno != EWOULDBLOCK && errno != EINTR) {                    /* (a file system without locks) */
+            fprintf(stderr, "DungeonSiegeNative: no lock on the data folder (%s: %s)\n", p, strerror(errno)); close(fd); return 1;
+        }
+        usleep(100000);
+    }
+    close(fd); fprintf(stderr, "DungeonSiegeNative: another copy of Dungeon Siege is using %s, so this one ends\n", data);
+    return 0;
+}
+static void already_running(const char *data)
+{
+    [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    NSAlert *al = [NSAlert new]; al.alertStyle = NSAlertStyleWarning; al.messageText = @"Dungeon Siege is already running";
+    al.informativeText = [NSString stringWithFormat:@"Another copy of Dungeon Siege is open and using the same saves, settings and mods (%s). "
+                          "The Native and Nightly apps share them, so only one can run at a time: quit the other copy, then open this one again.", data];
+    [al addButtonWithTitle:@"OK"]; [NSApp activateIgnoringOtherApps:YES]; [al runModal];
+}
+
 int main(int argc, char **argv)
 {
     @autoreleasepool {
@@ -644,6 +677,7 @@ int main(int argc, char **argv)
         if (!exe && !game && !data) bundle_launch(argv[0], &exe, &game, &data);
 #endif
         if (!exe || !game || !data) { fprintf(stderr, "usage: DungeonSiegeNative --exe <DungeonSiege.exe> --game <game folder> --data <data folder>\n"); return 1; }
+        if (!data_lock(data)) { if (!(getenv("DS_TEST") && atoi(getenv("DS_TEST")))) already_running(data); return 1; }
         NSString *bin = [[NSString stringWithUTF8String:argv[0]] stringByDeletingLastPathComponent];
         snprintf(dsr_snapshot_path, sizeof dsr_snapshot_path, "%s/dsr_snapshot.bin", bin.UTF8String);
         char drive_c[1024], overlay[1024];
