@@ -216,19 +216,23 @@ IMPL(kernel32, CreateDirectoryA)
     RET(1, 2);
 }
 /* deleting or moving only ever touches the data folder: the game folder and the expansion layer are never changed */
+static int inside(const char *p, const char *dir)     /* p is dir or below it: a whole folder name, not a prefix of one */
+{
+    size_t n = strlen(dir);                               /* (the overlay <data>/game is a prefix of <data>/game-files) */
+    return n && !strncmp(p, dir, n) && (p[n] == '/' || p[n] == 0);
+}
 static int writable_path(const char *p)
 {
     extern char w32_drive_c[1024];
-    size_t a = strlen(w32_drive_c), b = strlen(w32_game_overlay);
     if (!*w32_game_overlay) return 1;                     /* no overlay: the game runs from a folder it may change */
-    return (a && !strncmp(p, w32_drive_c, a)) || (b && !strncmp(p, w32_game_overlay, b));
+    return inside(p, w32_drive_c) || inside(p, w32_game_overlay);
 }
 /* a game-folder path: where it is or would be in the overlay, and whether the expansion layer or the game folder has
  * it (what shows once the overlay copy is gone); 0 for other paths */
 static int lower_copy(const char *win, char *ov, int want_dir)
 {
     char lo[2048]; struct stat st;
-    if (!*w32_game_overlay || w32_host_path(win, ov, 2048, 2) || strncmp(ov, w32_game_overlay, strlen(w32_game_overlay))) return 0;
+    if (!*w32_game_overlay || w32_host_path(win, ov, 2048, 2) || !inside(ov, w32_game_overlay)) return 0;
     if (host_path(win, lo, sizeof lo, 0, w32_game_layer, "") || stat(lo, &st)) return 0;   /* (the layer as the top) */
     return want_dir ? S_ISDIR(st.st_mode) : !S_ISDIR(st.st_mode);
 }
