@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 
 static int fails;
 static void expect(const char *what, const uint8_t *got, size_t n, const char *hex)
@@ -89,9 +90,12 @@ int main(void)
         for (int i = 0; i < 3000; i++) { pthread_mutex_lock(&hs.m); int done = hs.nmsg == 300; pthread_mutex_unlock(&hs.m); if (done) break; usleep(10000); }
         char what[80]; snprintf(what, sizeof what, "300 messages, %zu bytes, in order%s", total, pass ? " (20% loss)" : "");
         check(what, hs.nmsg == 300 && hs.got == total && hs.sum == sum);
+        struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); uint32_t rtt_at_close = dp8_rtt(c);
         dp8_disconnect(c, 0);
         for (int i = 0; i < 1000 && !(cs.closed && hs.closed); i++) usleep(10000);
+        clock_gettime(CLOCK_MONOTONIC, &t1); long ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
         check(pass ? "graceful disconnect (20% loss)" : "graceful disconnect", cs.closed && hs.closed);
+        printf("   disconnect took %ld ms (round trip estimate %u ms)\n", ms, rtt_at_close);
         dp8_close(cli); dp8_close(host);
     }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
