@@ -3,6 +3,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <unistd.h>
+#include <fcntl.h>
 
 char w32_drive_c[1024];                /* host directory for C:\ (other than the game folder) */
 char w32_cwd[1024] = "C:\\GOG Games\\Dungeon Siege";
@@ -31,12 +33,40 @@ static void mkdirs(const char *p)          /* create every missing parent of p *
     char t[2048]; snprintf(t, sizeof t, "%s", p);
     for (char *s = t + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(t, 0755); *s = '/'; }
 }
+/* a copy-up into the overlay: written beside the destination and renamed over it only when every byte is there, so a
+ * copy that stops part way (a full disk, an I/O error) never leaves a cut-off file hiding the original */
 static int copy_file(const char *from, const char *to)
 {
     FILE *a = fopen(from, "rb"); if (!a) return -1;
-    mkdirs(to); FILE *b = fopen(to, "wb"); if (!b) { fclose(a); return -1; }
-    char buf[65536]; size_t n; while ((n = fread(buf, 1, sizeof buf, a))) fwrite(buf, 1, n, b);
-    fclose(a); fclose(b); return 0;
+    mkdirs(to);
+    char tmp[2100]; snprintf(tmp, sizeof tmp, "%s.copy-XXXXXX", to);
+    int fd = mkstemp(tmp); if (fd < 0) { fclose(a); return -1; }
+    fchmod(fd, 0644);
+    FILE *b = fdopen(fd, "wb"); if (!b) { close(fd); unlink(tmp); fclose(a); return -1; }
+    char buf[65536]; size_t n; int ok = 1;
+    while (ok && (n = fread(buf, 1, sizeof buf, a))) ok = fwrite(buf, 1, n, b) == n;
+    if (ferror(a)) ok = 0;
+    fclose(a);
+    if (fclose(b)) ok = 0;
+    if (!ok || rename(tmp, to)) { unlink(tmp); fprintf(stderr, "w32: copying %s into the overlay failed\n", from); return -1; }
+    return 0;
+}
+/* A game file the game deleted: its overlay copy is gone, and the copy below (expansion layer, game folder) would show
+ * through again, so an empty marker ".wh.<name>" beside it in the overlay hides it. Making the file again (an overlay
+ * copy) shows it; the marker is a host dotfile, which listings leave out. */
+static int whited_out(const char *ov)
+{
+    const char *sl = strrchr(ov, '/'); if (!sl) return 0;
+    char dir[2048], name[600], real[600]; snprintf(dir, sizeof dir, "%.*s", (int)(sl - ov), ov); snprintf(name, sizeof name, ".wh.%s", sl + 1);
+    return ci_lookup(dir, name, real, sizeof real);
+}
+static int mark_deleted(const char *ov)
+{
+    const char *sl = strrchr(ov, '/'); if (!sl) return -1;
+    char w[2100]; snprintf(w, sizeof w, "%.*s/.wh.%s", (int)(sl - ov), ov, sl + 1);
+    if (whited_out(ov)) return 0;
+    mkdirs(w); int fd = open(w, O_WRONLY | O_CREAT, 0644); if (fd < 0) return -1;
+    close(fd); return 0;
 }
 /* resolve path components below `root` case-insensitively; missing components are kept as given */
 static void resolve(const char *root, char **parts, int from, int np, char *out, size_t cap)
@@ -49,7 +79,8 @@ static void resolve(const char *root, char **parts, int from, int np, char *out,
     }
     snprintf(out, cap, "%s", cur);
 }
-/* Windows path -> host path. mode 0: read (overlay if present, else base); 1: create/write (overlay, copied up). */
+/* Windows path -> host path. mode 0: read (overlay if present, else base); 1: create/write (overlay, copied up);
+ * 2: where it is or would be in the overlay (nothing looked up or made) */
 static int host_path(const char *win, char *out, size_t cap, int mode, const char *overlay, const char *layer)
 {
     char full[2048], norm[2048];
@@ -76,13 +107,14 @@ static int host_path(const char *win, char *out, size_t cap, int mode, const cha
         parts[3] = (char *)"Dungeon Siege LOA";
     if (!(np >= 2 && !strncasecmp(norm, GAME_PREFIX, gl) && (norm[gl] == 0 || norm[gl] == '\\'))) {
         resolve(w32_drive_c, parts, 0, np, out, cap);
-        if (mode) mkdirs(out);
+        if (mode == 1) mkdirs(out);
         return 0;
     }
     char base[2048] = {0};
     if (!*overlay) { resolve(w32_game_dir, parts, 2, np, out, cap); return 0; }
     char ov[2048]; resolve(overlay, parts, 2, np, ov, sizeof ov);
-    if (exists(ov)) { snprintf(out, cap, "%s", ov); return 0; }
+    if (exists(ov) || mode == 2) { snprintf(out, cap, "%s", ov); return 0; }
+    if (whited_out(ov)) { if (mode) mkdirs(ov); snprintf(out, cap, "%s", ov); return 0; }   /* deleted: not found, or made anew */
     if (*layer) {                       /* the expansion layer: read where it has the file */
         char ly[2048]; resolve(layer, parts, 2, np, ly, sizeof ly);
         struct stat lst;
@@ -92,7 +124,8 @@ static int host_path(const char *win, char *out, size_t cap, int mode, const cha
     if (!*base) resolve(w32_game_dir, parts, 2, np, base, sizeof base);
     if (!mode) { snprintf(out, cap, "%s", base); return 0; }
     struct stat st;
-    if (!stat(base, &st) && S_ISREG(st.st_mode)) copy_file(base, ov); else mkdirs(ov);
+    if (!stat(base, &st) && S_ISREG(st.st_mode)) { if (copy_file(base, ov)) return -1; }   /* (no copy: the open fails) */
+    else mkdirs(ov);
     snprintf(out, cap, "%s", ov);
     return 0;
 }
@@ -183,21 +216,53 @@ IMPL(kernel32, CreateDirectoryA)
     RET(1, 2);
 }
 /* deleting or moving only ever touches the data folder: the game folder and the expansion layer are never changed */
+static int inside(const char *p, const char *dir)     /* p is dir or below it: a whole folder name, not a prefix of one */
+{
+    size_t n = strlen(dir);                               /* (the overlay <data>/game is a prefix of <data>/game-files) */
+    return n && !strncmp(p, dir, n) && (p[n] == '/' || p[n] == 0);
+}
 static int writable_path(const char *p)
 {
     extern char w32_drive_c[1024];
-    size_t a = strlen(w32_drive_c), b = strlen(w32_game_overlay);
     if (!*w32_game_overlay) return 1;                     /* no overlay: the game runs from a folder it may change */
-    return (a && !strncmp(p, w32_drive_c, a)) || (b && !strncmp(p, w32_game_overlay, b));
+    return inside(p, w32_drive_c) || inside(p, w32_game_overlay);
 }
-IMPL(kernel32, RemoveDirectoryA) { char p[2048]; if (host(c, ARG(0), p, 0) || !writable_path(p) || rmdir(p)) { w32_set_last_error(c, 2); RET(0, 1); } RET(1, 1); }
-IMPL(kernel32, DeleteFileA) { char p[2048]; if (host(c, ARG(0), p, 0) || !writable_path(p) || unlink(p)) { w32_set_last_error(c, 2); RET(0, 1); } RET(1, 1); }
+/* a game-folder path: where it is or would be in the overlay, and whether the expansion layer or the game folder has
+ * it (what shows once the overlay copy is gone); 0 for other paths */
+static int lower_copy(const char *win, char *ov, int want_dir)
+{
+    char lo[2048]; struct stat st;
+    if (!*w32_game_overlay || w32_host_path(win, ov, 2048, 2) || !inside(ov, w32_game_overlay)) return 0;
+    if (host_path(win, lo, sizeof lo, 0, w32_game_layer, "") || stat(lo, &st)) return 0;   /* (the layer as the top) */
+    return want_dir ? S_ISDIR(st.st_mode) : !S_ISDIR(st.st_mode);
+}
+IMPL(kernel32, RemoveDirectoryA)
+{
+    char p[2048], ov[2048]; struct stat st;
+    if (host(c, ARG(0), p, 0) || stat(p, &st) || !S_ISDIR(st.st_mode)) { w32_set_last_error(c, 2); RET(0, 1); }
+    if (lower_copy(GS(ARG(0)), ov, 1)) { w32_set_last_error(c, 145); RET(0, 1); }   /* the game's own folder below: not empty */
+    if (!writable_path(p)) { w32_set_last_error(c, 5); RET(0, 1); }
+    if (rmdir(p)) { w32_set_last_error(c, errno == ENOTEMPTY || errno == EEXIST ? 145 : 5); RET(0, 1); }
+    RET(1, 1);
+}
+IMPL(kernel32, DeleteFileA)
+{
+    char p[2048], ov[2048]; struct stat st;
+    if (host(c, ARG(0), p, 0) || lstat(p, &st) || S_ISDIR(st.st_mode)) { w32_set_last_error(c, 2); RET(0, 1); }
+    int lower = lower_copy(GS(ARG(0)), ov, 0);               /* a game file: marked deleted, or the copy below comes back */
+    if (!lower && !writable_path(p)) { w32_set_last_error(c, 5); RET(0, 1); }
+    if (lower && mark_deleted(ov)) { w32_set_last_error(c, 5); RET(0, 1); }
+    if (writable_path(p) && unlink(p)) { w32_set_last_error(c, 5); RET(0, 1); }
+    RET(1, 1);
+}
 IMPL(kernel32, MoveFileA)
 {
-    char a[2048], b[2048]; struct stat st;
+    char a[2048], b[2048], ov[2048]; struct stat st;
     if (host(c, ARG(0), a, 0) || host(c, ARG(1), b, 1)) RET(0, 2);
     if (!writable_path(a)) { w32_set_last_error(c, 5); RET(0, 2); }
     if (!stat(b, &st)) { w32_set_last_error(c, 183); RET(0, 2); }
+    int lower = lower_copy(GS(ARG(0)), ov, 0);               /* moved away: the copy below stays hidden */
+    if (lower && mark_deleted(ov)) { w32_set_last_error(c, 5); RET(0, 2); }
     if (rename(a, b)) { w32_set_last_error(c, 2); RET(0, 2); }
     RET(1, 2);
 }
@@ -267,12 +332,11 @@ IMPL(kernel32, CreateFileA)
     RET(h, 7);
 }
 typedef struct Mapping Mapping;
-static int mapping_named(const Mapping *m);
-void w32_mapping_free(void *p);
+static void mapping_release(Mapping *m);
 void w32_file_closed(HObj *o)
 {
     if (o->type == H_FILE) { File *f = o->p; close(f->fd); free(f); }
-    else if (o->type == H_MAPPING && !mapping_named(o->p)) w32_mapping_free(o->p);   /* views stay valid (mmap keeps the file) */
+    else if (o->type == H_MAPPING) mapping_release(o->p);
 }
 IMPL(kernel32, ReadFile)
 {
@@ -361,10 +425,15 @@ IMPL(kernel32, FindFirstFileA)
     size_t dl = strlen(dirwin);
     int docs = w32_loa_docs && dl >= 10 && !strcasecmp(dirwin + dl - 10, "\\Documents");
     int is_root = strlen(dirwin) <= 3;
+    /* names marked deleted in the overlay (see whited_out): the expansion layer's and the game folder's copies are left out */
+    size_t ovl = strlen(w32_game_overlay); char **gone = 0; int ngone = 0;
     for (int di = 0; di < nd; di++) {
+        int lower = ovl && !(strncmp(dirs[di], w32_game_overlay, ovl) == 0 && (dirs[di][ovl] == '/' || !dirs[di][ovl]));
         DIR *d = opendir(dirs[di]); if (!d) continue;
         struct dirent *e;
         while ((e = readdir(d))) {
+            if (!lower && ovl && !strncmp(e->d_name, ".wh.", 4) && e->d_name[4]) { gone = realloc(gone, (size_t)(ngone + 1) * sizeof *gone); gone[ngone++] = strdup(e->d_name + 4); }
+            if (lower) { int g = 0; for (int j = 0; j < ngone && !g; j++) g = !strcasecmp(gone[j], e->d_name); if (g) continue; }
             if (is_root && (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))) continue;
             if (e->d_name[0] == '.' && strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) continue;    /* host dotfiles */
             if (docs && !strcasecmp(e->d_name, "Dungeon Siege")) continue;
@@ -378,6 +447,8 @@ IMPL(kernel32, FindFirstFileA)
         }
         closedir(d);
     }
+    for (int j = 0; j < ngone; j++) free(gone[j]);
+    free(gone);
     qsort(fd->names, (size_t)fd->n, sizeof *fd->names, ci_cmp);       /* "." and ".." sort first */
     if (getenv("W32_DIRLOG")) fprintf(stderr, "w32: FindFirstFile(%s) pattern %s: %d\n", win, pt, fd->n);
     if (!fd->n) { free(fd->names); free(fd); w32_set_last_error(c, 2); RET(0xffffffffu, 2); }
@@ -400,14 +471,36 @@ IMPL(kernel32, FindClose)
 }
 
 /* ---- file mappings: the host file is mapped straight into guest memory ---- */
-struct Mapping { int fd; uint32_t size, writable; char name[64]; };
-static Mapping *mnamed[32]; static uint32_t mnamed_h[32]; static int nmnamed;
-static int mapping_named(const Mapping *m) { for (int k = 0; k < nmnamed; k++) if (mnamed[k] == m) return 1; return 0; }   /* kept: OpenFileMapping */
-void w32_mapping_free(void *p) { Mapping *m = p; if (m->fd >= 0) close(m->fd); free(m); }
+/* A mapping lives while a handle or a view has it (refs), as on Windows, and so does its name: OpenFileMappingA gives a
+ * new handle to it. map_lock guards refs, the name list and the views; CloseHandle releases under hlock, so the order is
+ * hlock, then map_lock, and nothing here makes a handle while holding map_lock. */
+struct Mapping { int fd; uint32_t size, writable, refs; char name[64]; };
+static pthread_mutex_t map_lock = PTHREAD_MUTEX_INITIALIZER;
+static Mapping *mnamed[64]; static int nmnamed;
+static void mapping_release(Mapping *m)
+{
+    pthread_mutex_lock(&map_lock);
+    int last = --m->refs == 0;
+    if (last) for (int k = 0; k < nmnamed; k++) if (mnamed[k] == m) { mnamed[k] = mnamed[--nmnamed]; break; }
+    pthread_mutex_unlock(&map_lock);
+    if (last) { if (m->fd >= 0) close(m->fd); free(m); }      /* (a view's pages stay: mmap keeps the file) */
+}
+void mapping_retain(void *p) { Mapping *m = p; pthread_mutex_lock(&map_lock); m->refs++; pthread_mutex_unlock(&map_lock); }   /* (core.c, under hlock) */
+static Mapping *mapping_named(const char *name)              /* the live mapping of that name, one more reference */
+{
+    pthread_mutex_lock(&map_lock);
+    Mapping *m = 0; for (int k = 0; k < nmnamed && !m; k++) if (!strcmp(mnamed[k]->name, name)) m = mnamed[k];
+    if (m) m->refs++;
+    pthread_mutex_unlock(&map_lock); return m;
+}
 IMPL(kernel32, CreateFileMappingA)
 {
     uint32_t fh = ARG(0), prot = ARG(2), lo = ARG(4), name = ARG(5);
-    Mapping *m = calloc(1, sizeof *m); m->writable = (prot & 0x0c) != 0;
+    if (name) {                                             /* that name exists: a handle to it (ERROR_ALREADY_EXISTS) */
+        Mapping *e = mapping_named(GS(name));
+        if (e) { uint32_t h = h_new(H_MAPPING, e); if (!h) { mapping_release(e); w32_set_last_error(c, 4); RET(0, 6); } w32_set_last_error(c, 183); RET(h, 6); }
+    }
+    Mapping *m = calloc(1, sizeof *m); m->writable = (prot & 0x0c) != 0; m->refs = 1;
     if (fh == 0xffffffffu) { m->fd = -1; m->size = lo; }              /* pagefile-backed (shared memory) */
     else {
         HObj *o = h_get(fh, H_FILE); struct stat st;
@@ -418,42 +511,55 @@ IMPL(kernel32, CreateFileMappingA)
         if (m->writable && (uint64_t)st.st_size < m->size) ftruncate(m->fd, m->size);
     }
     uint32_t h = h_new(H_MAPPING, m);
-    if (name && nmnamed < 32) { snprintf(m->name, sizeof m->name, "%s", GS(name)); mnamed[nmnamed] = m; mnamed_h[nmnamed++] = h; }
+    if (!h) { mapping_release(m); w32_set_last_error(c, 4); RET(0, 6); }
+    if (name) {
+        snprintf(m->name, sizeof m->name, "%s", GS(name));
+        pthread_mutex_lock(&map_lock);
+        if (nmnamed < 64) mnamed[nmnamed++] = m; else fprintf(stderr, "w32: more than 64 named mappings: %s can't be opened by name\n", m->name);
+        pthread_mutex_unlock(&map_lock);
+    }
     w32_set_last_error(c, 0); RET(h, 6);
 }
 IMPL(kernel32, OpenFileMappingA)
 {
-    for (int k = 0; k < nmnamed; k++) if (!strcmp(mnamed[k]->name, GS(ARG(2)))) RET(mnamed_h[k], 3);
-    w32_set_last_error(c, 2); RET(0, 3);
+    Mapping *m = mapping_named(GS(ARG(2))); if (!m) { w32_set_last_error(c, 2); RET(0, 3); }
+    uint32_t h = h_new(H_MAPPING, m); if (!h) { mapping_release(m); w32_set_last_error(c, 4); RET(0, 3); }
+    RET(h, 3);
 }
-typedef struct View { uint32_t addr, size; } View;
-static View views[1024]; static int nviews;
+typedef struct View { uint32_t addr, size; Mapping *m; } View;
+static View *views; static int nviews, cap_views;           /* (map_lock) */
 static uint32_t map_view(Ctx *c, uint32_t h, uint32_t access, uint32_t offlo, uint32_t n, uint32_t want)
 {
-    HObj *o = h_get(h, H_MAPPING); if (!o) { w32_set_last_error(c, 6); return 0; }
-    Mapping *m = o->p;
+    extern void *w32_mapping_ref(uint32_t h); Mapping *m = w32_mapping_ref(h);   /* (core.c: looked up under hlock) */
+    if (!m) { w32_set_last_error(c, 6); return 0; }
+    /* within the mapping, as Windows checks: an offset past the end, or a size beyond it, fails */
+    if (offlo > m->size || (n && (uint64_t)offlo + n > m->size) || (!n && offlo == m->size)) { mapping_release(m); w32_set_last_error(c, 5); return 0; }
     if (!n) n = m->size - offlo;
     uint32_t sz = (n + 0xfff) & ~0xfffu;
     uint32_t a = vm_alloc(want, sz, 0x3000, (access & 2) ? 4 : 2);
-    if (!a) { w32_set_last_error(c, 8); return 0; }
+    if (!a) { mapping_release(m); w32_set_last_error(c, 8); return 0; }
     if (m->fd >= 0) {
         int wr = (access & 2) && m->writable;
         void *r = mmap(G_MEM + a, sz, PROT_READ | PROT_WRITE, MAP_FIXED | (wr ? MAP_SHARED : MAP_PRIVATE), m->fd, offlo);
-        if (r == MAP_FAILED) { vm_free(a, 0, 0x8000); w32_set_last_error(c, 5); return 0; }
+        if (r == MAP_FAILED) { vm_free(a, 0, 0x8000); mapping_release(m); w32_set_last_error(c, 5); return 0; }
     }
-    if (nviews < 1024) { views[nviews].addr = a; views[nviews++].size = sz; }
+    pthread_mutex_lock(&map_lock);                              /* every view is recorded, so UnmapViewOfFile finds it */
+    if (nviews == cap_views) { cap_views = cap_views ? 2 * cap_views : 256; views = realloc(views, (size_t)cap_views * sizeof *views); }
+    views[nviews++] = (View){a, sz, m};
+    pthread_mutex_unlock(&map_lock);
     return a;
 }
 IMPL(kernel32, MapViewOfFile) { RET(map_view(c, ARG(0), ARG(1), ARG(3), ARG(4), 0), 5); }
 IMPL(kernel32, MapViewOfFileEx) { RET(map_view(c, ARG(0), ARG(1), ARG(3), ARG(4), ARG(5)), 6); }
 IMPL(kernel32, UnmapViewOfFile)
 {
-    uint32_t a = ARG(0);
-    for (int k = 0; k < nviews; k++) if (views[k].addr == a) {
-        msync(G_MEM + a, views[k].size, MS_ASYNC);
-        vm_free(a, 0, 0x8000);                                  /* replaces the file pages with fresh zero pages */
-        views[k] = views[--nviews]; RET(1, 1);
-    }
-    RET(0, 1);
+    uint32_t a = ARG(0); View v = {0};
+    pthread_mutex_lock(&map_lock);
+    for (int k = 0; k < nviews; k++) if (views[k].addr == a) { v = views[k]; views[k] = views[--nviews]; break; }
+    pthread_mutex_unlock(&map_lock);
+    if (!v.m) { w32_set_last_error(c, 487); RET(0, 1); }    /* ERROR_INVALID_ADDRESS */
+    msync(G_MEM + a, v.size, MS_ASYNC);
+    vm_free(a, 0, 0x8000);                                      /* replaces the file pages with fresh zero pages */
+    mapping_release(v.m); RET(1, 1);
 }
 int w32_file_fd(uint32_t h) { HObj *o = h_get(h, H_FILE); return o ? ((File *)o->p)->fd : -1; }

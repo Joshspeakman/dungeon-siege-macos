@@ -7,5 +7,6 @@ typedef struct ThreadObj { Sync s; uint32_t teb, tid, exit_code, suspended; pthr
 ThreadObj *w32_thread_obj(uint32_t teb);
 void w32_thread_retain(void *p);
 void w32_thread_release(void *p);
+void *w32_thread_ref(uint32_t h);   /* a thread handle's object, with a reference (core.c) */
 void w32_thread_finish(uint32_t teb, uint32_t code);
 #endif

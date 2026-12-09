@@ -109,6 +109,47 @@ int main(void)
         }
         [NSFileManager.defaultManager removeItemAtPath:data error:nil];
     }
+    @autoreleasepool {   /* Native and Nightly share CrashReports: each shows and marks only its own build's reports; a normal end isn't waited on */
+        NSString *data = [(getenv("CRASHLOG_TEST_DIR") ? @(getenv("CRASHLOG_TEST_DIR")) : NSTemporaryDirectory()) stringByAppendingPathComponent:[NSUUID UUID].UUIDString];
+        NSString *dir = [data stringByAppendingPathComponent:@"CrashReports"]; NSFileManager *fm = NSFileManager.defaultManager;
+        CHECK([fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil]);
+        NSString *(^report)(NSString *, NSString *) = ^NSString *(NSString *name, NSString *build) {
+            NSString *p = [dir stringByAppendingPathComponent:name];
+            [[NSString stringWithFormat:@"Native - crash report\n\nWHAT HAPPENED\n  The game's code stopped: access violation.\n\nSYSTEM\n  build %@; macOS 27\n", build]
+                writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            return p;
+        };
+        NSString *a = report(@"crash-2026-12-01_10-00-00.txt", @"aaa1111"), *b = report(@"crash-2026-12-02_10-00-00.txt", @"bbb2222");
+        CHECK(crashlog_ours(a, @"aaa1111") && !crashlog_ours(a, @"bbb2222") && crashlog_ours(b, @"bbb2222"));
+        [@"Native - crash report\nno system part\n" writeToFile:[dir stringByAppendingPathComponent:@"crash-old.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        CHECK(crashlog_ours([dir stringByAppendingPathComponent:@"crash-old.txt"], @"aaa1111"));   /* (older reports: anyone's) */
+        /* one app marking its report leaves the other's unshown (one shared name used to hide every older one) */
+        CHECK(!crashlog_shown(dir, a.lastPathComponent) && !crashlog_shown(dir, b.lastPathComponent));
+        crashlog_mark_shown(dir, b.lastPathComponent);
+        CHECK(crashlog_shown(dir, b.lastPathComponent) && !crashlog_shown(dir, a.lastPathComponent));
+        crashlog_mark_shown(dir, a.lastPathComponent); crashlog_mark_shown(dir, a.lastPathComponent);
+        CHECK(crashlog_shown(dir, a.lastPathComponent) && crashlog_shown(dir, b.lastPathComponent) && crashlog_shown_lines(dir).count == 3);
+        /* an older .last-shown (one name): everything up to it counts as shown */
+        [@"crash-2026-12-01_10-00-00.txt" writeToFile:[dir stringByAppendingPathComponent:@".last-shown"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        CHECK(crashlog_shown(dir, a.lastPathComponent) && crashlog_shown(dir, @"crash-2026-11-30_10-00-00.txt") && !crashlog_shown(dir, b.lastPathComponent));
+        crashlog_mark_shown(dir, b.lastPathComponent);
+        CHECK(crashlog_shown(dir, b.lastPathComponent) && crashlog_shown(dir, @"crash-2026-11-30_10-00-00.txt") && !crashlog_shown(dir, @"crash-2026-12-03_10-00-00.txt"));
+        /* the watcher: a normal end (the .exited mark) is not waited on, and another build's report is not this run's */
+        for (NSString *f in [fm contentsOfDirectoryAtPath:dir error:nil]) [fm removeItemAtPath:[dir stringByAppendingPathComponent:f] error:nil];
+        pid_t pid = 999999; NSString *mark = [dir stringByAppendingPathComponent:@".exited-999999"];
+        [@"" writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        report(@"crash-2026-12-09_10-00-00.txt", @"other99");             /* the other app's, just written */
+        setenv("CRASHLOG_WATCH_NO_WINDOW", "1", 1);
+        NSDate *t0 = [NSDate date];
+        crashlog_watch_report(pid, @"TestGame", [NSDate dateWithTimeIntervalSinceNow:-5], data, nil, @"aaa1111", @"");
+        double took = -[t0 timeIntervalSinceNow];
+        CHECK(took < 1.0);                                                  /* (it used to wait 20 s for a report from macOS) */
+        CHECK(![fm fileExistsAtPath:mark] && !crashlog_shown(dir, @"crash-2026-12-09_10-00-00.txt"));
+        CHECK(![fm fileExistsAtPath:[data stringByAppendingPathComponent:@"crash-logs"]] || ![[fm contentsOfDirectoryAtPath:[data stringByAppendingPathComponent:@"crash-logs"] error:nil] count]);
+        unsetenv("CRASHLOG_WATCH_NO_WINDOW");
+        [fm removeItemAtPath:data error:nil];
+        printf("crash_log_test: shared CrashReports (own build only, shown list) and a normal end not waited on (%.2f s)\n", took);
+    }
     if (fails) { fprintf(stderr, "%d failed\n", fails); return 1; }
     printf("crash_log_test: all passed\n");
     return 0;

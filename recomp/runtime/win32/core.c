@@ -13,15 +13,18 @@ extern uint32_t w32_cmdline_a, w32_cmdline_w, w32_modname_a, w32_env_a, w32_env_
 /* ---- handles ---- */
 #define MAXH 4096
 static HObj htab[MAXH]; static pthread_mutex_t hlock = PTHREAD_MUTEX_INITIALIZER;
-uint32_t h_new(int type, void *p)
+static uint32_t h_new_locked(int type, void *p)                     /* (hlock held) */
 {
     if (type == H_THREAD && !p) return 0;
-    pthread_mutex_lock(&hlock);
     for (int k = 1; k < MAXH; k++) if (htab[k].type == H_FREE) {
         if (type == H_THREAD) w32_thread_retain(p);
-        htab[k].type = type; htab[k].refs = 1; htab[k].p = p; pthread_mutex_unlock(&hlock); return 0x100 + 4 * (uint32_t)k;
+        htab[k].type = type; htab[k].refs = 1; htab[k].p = p; return 0x100 + 4 * (uint32_t)k;
     }
-    pthread_mutex_unlock(&hlock); return 0;
+    return 0;
+}
+uint32_t h_new(int type, void *p)
+{
+    pthread_mutex_lock(&hlock); uint32_t h = h_new_locked(type, p); pthread_mutex_unlock(&hlock); return h;
 }
 HObj *h_get(uint32_t h, int type)
 {
@@ -36,6 +39,32 @@ int h_close(uint32_t h)
     HObj *o = h_get(h, 0); if (!o) { pthread_mutex_unlock(&hlock); return 0; }
     if (--o->refs == 0) { w32_handle_closed(o); o->type = H_FREE; o->p = 0; }
     pthread_mutex_unlock(&hlock); return 1;
+}
+/* An object's lock order is hlock, then its own mutex (h_close, wait_all). A handle looked up without hlock can be closed
+ * and its object freed before it is used, so these look it up under hlock and keep the object until they are done:
+ * a synchronisation object with its mutex held (CloseHandle takes that mutex before freeing it), a thread object with a
+ * reference (w32_thread_release). */
+static Sync *sync_locked(uint32_t h, int type)
+{
+    pthread_mutex_lock(&hlock);
+    HObj *o = h_get(h, type); Sync *s = o ? o->p : 0;
+    if (s) pthread_mutex_lock(&s->m);
+    pthread_mutex_unlock(&hlock); return s;
+}
+void *w32_mapping_ref(uint32_t h)                                     /* a mapping handle's object, one more reference (files.c) */
+{
+    void mapping_retain(void *m);
+    pthread_mutex_lock(&hlock);
+    HObj *o = h_get(h, H_MAPPING); void *m = o ? o->p : 0;
+    if (m) mapping_retain(m);
+    pthread_mutex_unlock(&hlock); return m;
+}
+void *w32_thread_ref(uint32_t h)                                      /* release with w32_thread_release */
+{
+    pthread_mutex_lock(&hlock);
+    HObj *o = h_get(h, H_THREAD); void *t = o ? o->p : 0;
+    if (t) w32_thread_retain(t);
+    pthread_mutex_unlock(&hlock); return t;
 }
 
 /* ---- version / modules ---- */
@@ -298,46 +327,60 @@ static Sync *sync_new(int manual, int signaled)
     Sync *s = calloc(1, sizeof *s); pthread_mutex_init(&s->m, 0); pthread_cond_init(&s->cv, 0);
     s->manual = manual; s->signaled = signaled; return s;
 }
+/* named objects: looked up, created and (w32_handle_closed) removed under hlock, so two threads opening one name get one
+ * object and a lookup never reads an entry being removed */
 static Sync *named[64]; static uint32_t named_h[64]; static int nnamed;
+static uint32_t named_ref(uint32_t name)                              /* (hlock held) the object of that name, one more reference */
+{
+    if (name) for (int k = 0; k < nnamed; k++) if (!strcmp(named[k]->name, GS(name))) { htab[(named_h[k] - 0x100) / 4].refs++; return named_h[k]; }
+    return 0;
+}
+static uint32_t named_new(uint32_t name, int type, Sync *s)           /* (hlock held) a new object, listed if named */
+{
+    uint32_t h = h_new_locked(type, s);
+    if (h && name && nnamed < 64) { snprintf(s->name, sizeof s->name, "%s", GS(name)); named[nnamed] = s; named_h[nnamed++] = h; }
+    return h;
+}
 IMPL(kernel32, CreateEventA)
 {
-    uint32_t name = ARG(3);
-    if (name) for (int k = 0; k < nnamed; k++) if (!strcmp(named[k]->name, GS(name))) { w32_set_last_error(c, 183); htab[(named_h[k] - 0x100) / 4].refs++; RET(named_h[k], 4); }
-    Sync *s = sync_new((int)ARG(1), (int)ARG(2)); uint32_t h = h_new(H_EVENT, s);
-    if (name && nnamed < 64) { snprintf(s->name, sizeof s->name, "%s", GS(name)); named[nnamed] = s; named_h[nnamed++] = h; }
+    pthread_mutex_lock(&hlock);
+    uint32_t name = ARG(3), h = named_ref(name);
+    if (h) { pthread_mutex_unlock(&hlock); w32_set_last_error(c, 183); RET(h, 4); }
+    h = named_new(name, H_EVENT, sync_new((int)ARG(1), (int)ARG(2)));
+    pthread_mutex_unlock(&hlock);
     w32_set_last_error(c, 0); RET(h, 4);
 }
 IMPL(kernel32, CreateMutexA)
 {
-    uint32_t name = ARG(2);
-    if (name) for (int k = 0; k < nnamed; k++) if (!strcmp(named[k]->name, GS(name))) { w32_set_last_error(c, 183); htab[(named_h[k] - 0x100) / 4].refs++; RET(named_h[k], 3); }
+    pthread_mutex_lock(&hlock);
+    uint32_t name = ARG(2), h = named_ref(name);
+    if (h) { pthread_mutex_unlock(&hlock); w32_set_last_error(c, 183); RET(h, 3); }
     Sync *s = sync_new(0, 0); s->count = ARG(1) ? 1 : 0; s->owner = ARG(1) ? w32_tid(c) : 0;
-    uint32_t h = h_new(H_MUTEX, s);
-    if (name && nnamed < 64) { snprintf(s->name, sizeof s->name, "%s", GS(name)); named[nnamed] = s; named_h[nnamed++] = h; }
+    h = named_new(name, H_MUTEX, s);
+    pthread_mutex_unlock(&hlock);
     w32_set_last_error(c, 0); RET(h, 3);
 }
 IMPL(kernel32, OpenMutexA)
 {
-    uint32_t name = ARG(2);
-    for (int k = 0; k < nnamed; k++) if (!strcmp(named[k]->name, GS(name))) { htab[(named_h[k] - 0x100) / 4].refs++; RET(named_h[k], 3); }
+    pthread_mutex_lock(&hlock); uint32_t h = named_ref(ARG(2)); pthread_mutex_unlock(&hlock);
+    if (h) RET(h, 3);
     w32_set_last_error(c, 2); RET(0, 3);
 }
 IMPL(kernel32, SetEvent)
 {
-    HObj *o = h_get(ARG(0), H_EVENT); if (!o) RET(0, 1);
-    Sync *s = o->p; pthread_mutex_lock(&s->m); s->signaled = 1; pthread_cond_broadcast(&s->cv); pthread_mutex_unlock(&s->m);
+    Sync *s = sync_locked(ARG(0), H_EVENT); if (!s) RET(0, 1);
+    s->signaled = 1; pthread_cond_broadcast(&s->cv); pthread_mutex_unlock(&s->m);
     RET(1, 1);
 }
 IMPL(kernel32, ResetEvent)
 {
-    HObj *o = h_get(ARG(0), H_EVENT); if (!o) RET(0, 1);
-    Sync *s = o->p; pthread_mutex_lock(&s->m); s->signaled = 0; pthread_mutex_unlock(&s->m);
+    Sync *s = sync_locked(ARG(0), H_EVENT); if (!s) RET(0, 1);
+    s->signaled = 0; pthread_mutex_unlock(&s->m);
     RET(1, 1);
 }
 IMPL(kernel32, ReleaseMutex)
 {
-    HObj *o = h_get(ARG(0), H_MUTEX); if (!o) RET(0, 1);
-    Sync *s = o->p; pthread_mutex_lock(&s->m);
+    Sync *s = sync_locked(ARG(0), H_MUTEX); if (!s) RET(0, 1);
     int ok = s->owner == w32_tid(c) && s->count > 0;
     if (ok && --s->count == 0) { s->owner = 0; pthread_cond_broadcast(&s->cv); }
     pthread_mutex_unlock(&s->m);
@@ -349,28 +392,32 @@ int w32_wait_one(Ctx *c, uint32_t h, uint32_t ms)
     pthread_mutex_lock(&hlock);
     HObj *o = h_get(h, 0); if (!o) { pthread_mutex_unlock(&hlock); return -1; }
     if (o->type != H_EVENT && o->type != H_MUTEX && o->type != H_THREAD && o->type != H_SEMAPHORE) { pthread_mutex_unlock(&hlock); return -1; }
-    Sync *s = o->p; uint32_t tid = w32_tid(c);
+    Sync *s = o->p; uint32_t tid = w32_tid(c);                    /* o may be closed (and its slot reused) while we wait */
     void *thread_ref = o->type == H_THREAD ? o->p : NULL;
     if (thread_ref) w32_thread_retain(thread_ref);
     int wait_type = o->type;
+    pthread_mutex_lock(&s->m); s->waiters++; pthread_mutex_unlock(&s->m);   /* a waiter before hlock goes: CloseHandle now leaves s to us */
     pthread_mutex_unlock(&hlock);
     struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
     dl.tv_sec += ms / 1000; dl.tv_nsec += (long)(ms % 1000) * 1000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
     void w32_crash_wait_begin(int, uint32_t, uint32_t), w32_crash_wait_end(void);
     if (ms) w32_crash_wait_begin(1, h, ms);
     pthread_mutex_lock(&s->m);
+    int r = 0;
     for (;;) {
         if (wait_type == H_MUTEX && (s->count == 0 || s->owner == tid)) { s->owner = tid; s->count++; break; }
         if (wait_type == H_SEMAPHORE && s->count > 0) { s->count--; break; }
         if ((wait_type == H_EVENT || wait_type == H_THREAD) && s->signaled) { if (wait_type == H_EVENT && !s->manual) s->signaled = 0; break; }
-        if (w32_deterministic && ms != 0) { pthread_mutex_unlock(&s->m); rt_unhandled(c, rt_r32(G_MEM, c->esp), "wait would block on another thread (harness)"); }
-        if (ms == 0 || (ms != 0xffffffffu && pthread_cond_timedwait(&s->cv, &s->m, &dl))) { pthread_mutex_unlock(&s->m); if (ms) w32_crash_wait_end(); if (thread_ref) w32_thread_release(thread_ref); return 0x102; }
+        if (w32_deterministic && ms != 0) { s->waiters--; pthread_mutex_unlock(&s->m); rt_unhandled(c, rt_r32(G_MEM, c->esp), "wait would block on another thread (harness)"); }
+        if (ms == 0 || (ms != 0xffffffffu && pthread_cond_timedwait(&s->cv, &s->m, &dl))) { r = 0x102; break; }
         if (ms == 0xffffffffu) pthread_cond_wait(&s->cv, &s->m);
     }
+    int last = --s->waiters == 0 && s->closed;                   /* closed while we waited: the last waiter frees it */
     pthread_mutex_unlock(&s->m);
+    if (last) { pthread_mutex_destroy(&s->m); pthread_cond_destroy(&s->cv); free(s); }
     if (ms) w32_crash_wait_end();
     if (thread_ref) w32_thread_release(thread_ref);
-    return 0;
+    return r;
 }
 IMPL(kernel32, WaitForSingleObject)
 {
@@ -452,9 +499,12 @@ void w32_handle_closed(HObj *o)
 {
     if (o->type == H_THREAD) { w32_thread_release(o->p); return; }
     if (o->type == H_PROCESS) return;
-    if (o->type == H_EVENT || o->type == H_MUTEX) {
+    if (o->type == H_EVENT || o->type == H_MUTEX || o->type == H_SEMAPHORE) {
         Sync *s = o->p; for (int k = 0; k < nnamed; k++) if (named[k] == s) { named[k] = named[--nnamed]; named_h[k] = named_h[nnamed]; }
-        pthread_mutex_destroy(&s->m); pthread_cond_destroy(&s->cv); free(s);
+        /* Windows keeps an object alive while threads wait on it (they go on waiting); freeing it under them is a
+         * use-after-free, and destroying a condition variable with waiters can block forever: the last waiter frees */
+        pthread_mutex_lock(&s->m); int busy = s->waiters > 0; s->closed = 1; pthread_mutex_unlock(&s->m);
+        if (!busy) { pthread_mutex_destroy(&s->m); pthread_cond_destroy(&s->cv); free(s); }
     } else w32_file_closed(o);
 }
 
@@ -617,7 +667,11 @@ IMPL(kernel32, DuplicateHandle)
     uint32_t h = ARG(1), out = ARG(3), r = 0;
     if (h == 0xfffffffeu) r = h_new(H_THREAD, w32_thread_obj(c->fs_base));
     else if (h == 0xffffffffu) r = h_new(H_PROCESS, 0);
-    else { HObj *o = h_get(h, 0); if (!o) { w32_set_last_error(c, 6); RET(0, 7); } o->refs++; r = h; }
+    else {
+        pthread_mutex_lock(&hlock); HObj *o = h_get(h, 0); if (o) o->refs++; pthread_mutex_unlock(&hlock);
+        if (!o) { w32_set_last_error(c, 6); RET(0, 7); }
+        r = h;
+    }
     if (out) rt_w32(G_MEM, out, r);
     if (ARG(6) & 1) h_close(h);                                  /* DUPLICATE_CLOSE_SOURCE */
     RET(1, 7);
@@ -626,7 +680,7 @@ void w32_now_systemtime(uint32_t st) { ft_to_st(filetime_now() + (uint64_t)tz_of
 /* for other modules (WINMM event callbacks) */
 int w32_event_set(uint32_t h)
 {
-    HObj *o = h_get(h, H_EVENT); if (!o) return 0;
-    Sync *s = o->p; pthread_mutex_lock(&s->m); s->signaled = 1; pthread_cond_broadcast(&s->cv); pthread_mutex_unlock(&s->m);
+    Sync *s = sync_locked(h, H_EVENT); if (!s) return 0;
+    s->signaled = 1; pthread_cond_broadcast(&s->cv); pthread_mutex_unlock(&s->m);
     return 1;
 }
