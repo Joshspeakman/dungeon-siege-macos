@@ -51,9 +51,11 @@ static NSDictionary *game_config(void)
     NSData *d = [NSData dataWithContentsOfFile:p]; config_path = p;
     return d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
 }
+/* $HOME, as the runtime's paths use, else the account's folder: a test run with its own HOME stays inside it */
+static NSString *user_home(void) { const char *h = getenv("HOME"); return h && *h == '/' ? @(h) : NSHomeDirectory(); }
 static NSString *game_root(NSDictionary *cfg)
 {
-    return [[NSHomeDirectory() stringByAppendingPathComponent:@"Games"] stringByAppendingPathComponent:cfg[@"folder"]];
+    return [[user_home() stringByAppendingPathComponent:@"Games"] stringByAppendingPathComponent:cfg[@"folder"]];
 }
 /* game.json's "inside": where the game sits in a store's wrapper that `here` may be (the Mac Steam releases of GTA III and
  * San Andreas: <game>.app/Contents/Resources/transgaming/c_drive/...); the folder holding the executable, or nil */
@@ -146,7 +148,7 @@ static NSString *package_in(NSString *folder, NSDictionary *cfg)   /* the packag
  * places in the home folder and other disks. game.json's "search" adds folder names to look for first. */
 static NSArray<NSString *> *search_roots(void)
 {
-    NSFileManager *fm = NSFileManager.defaultManager; NSString *home = NSHomeDirectory();
+    NSFileManager *fm = NSFileManager.defaultManager; NSString *home = user_home();
     NSMutableArray *roots = [NSMutableArray array];
     NSString *steam = [home stringByAppendingPathComponent:@"Library/Application Support/Steam"];
     NSMutableOrderedSet *libs = [NSMutableOrderedSet orderedSetWithObject:steam];
@@ -369,7 +371,8 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
     _busy = NO; _found = nil; _zone.hidden = NO; _zone.enabled = YES; _bar.hidden = YES;
     _title.stringValue = @"Set Up";
     _body.stringValue = [NSString stringWithFormat:@"This app uses your own copy of the game. Nothing else to install.\n%@", _cfg[@"where"]];
-    _zone.line = [NSString stringWithFormat:@"Drop your %@ folder here\nor on the app's icon", _cfg[@"name"]]; _zone.needsDisplay = YES;
+    NSString *nm = _cfg[@"name"]; if ([nm hasPrefix:@"The "]) nm = [nm substringFromIndex:4];      /* "your Sims folder" */
+    _zone.line = [NSString stringWithFormat:@"Drop your %@ folder here\nor on the app's icon", nm]; _zone.needsDisplay = YES;
     _note.stringValue = problem ?: [NSString stringWithFormat:@"You can also put it in ~/Games/%@/Put Game Files Here.", _cfg[@"folder"]];
     _note.textColor = problem ? th_rgb(1, 0.60, 0.50) : th_dim(_st);
     __weak SetupController *me = self;
@@ -468,7 +471,8 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
 - (void)showFound:(NSString *)game
 {
     _found = game; _zone.hidden = YES; _bar.hidden = YES;
-    _title.stringValue = [NSString stringWithFormat:@"Found Version %@", found_version(game, _cfg)];
+    NSString *ver = found_version(game, _cfg);                                    /* "Found Version 1.14b", "Found The Sims Legacy Collection" */
+    _title.stringValue = [NSString stringWithFormat:ver.length && [NSCharacterSet.decimalDigitCharacterSet characterIsMember:[ver characterAtIndex:0]] ? @"Found Version %@" : @"Found %@", ver];
     _body.stringValue = [NSString stringWithFormat:@"Set it up now? This builds the game for your Mac and takes about %@ minutes.\nYour files aren't changed.", _cfg[@"minutes"]];
     _note.stringValue = game; _note.textColor = th_dim(_st);
     __weak SetupController *me = self; NSString *inbox = _inbox;
@@ -526,7 +530,7 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
         NSTask *t = [NSTask new]; NSPipe *pipe = [NSPipe pipe];
         t.executableURL = [NSURL fileURLWithPath:[tools stringByAppendingPathComponent:@"python/bin/python3"]];
         t.arguments = @[[res stringByAppendingPathComponent:@"setup.py"], @"--game", game ?: @"", @"--root", root, @"--setup", res, @"--tools", tools, @"--config", config_path ?: [res stringByAppendingPathComponent:@"game.json"]];
-        t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": NSHomeDirectory(), @"LANG": @"en_US.UTF-8"};
+        t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": user_home(), @"LANG": @"en_US.UTF-8", @"PYTHONPYCACHEPREFIX": [root stringByAppendingPathComponent:@".setup/pycache"]};   /* (no __pycache__ in the app: its signature covers every file) */
         t.standardOutput = pipe; t.standardError = [NSFileHandle fileHandleForWritingAtPath:@"/dev/null"];
         self->_task = t;
         __block NSMutableData *buf = [NSMutableData data]; __block NSString *lastError = nil; __block BOOL done = NO;
@@ -619,6 +623,23 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
 - (void)applicationWillTerminate:(NSNotification *)n { if (_task.running) kill(-_task.processIdentifier, SIGTERM); }
 @end
 
+/* The app's menu gets "Licenses...", which opens Contents/Resources/Licenses (make_release.sh: licenses.py) in the Finder. The
+ * launch window and the setup window each make their own menu, so it is added when a window comes to the front. */
+@interface DSLicenses : NSObject @end
+@implementation DSLicenses
++ (NSURL *)folder { return [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"Licenses" isDirectory:YES]; }
++ (void)load
+{
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        NSMenu *m = NSApp.mainMenu.itemArray.firstObject.submenu;
+        if (!m || [m indexOfItemWithTarget:self andAction:@selector(show:)] >= 0 || ![[self folder] checkResourceIsReachableAndReturnError:nil]) return;
+        NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:@"Licenses\u2026" action:@selector(show:) keyEquivalent:@""]; it.target = self;
+        [m insertItem:it atIndex:0]; [m insertItem:NSMenuItem.separatorItem atIndex:1];
+    }];
+}
++ (void)show:(id)sender { [NSWorkspace.sharedWorkspace openURL:[self folder]]; }
+@end
+
 /* Called from main() when the app is opened normally. Returns 1 with the three paths set once the game is ready; otherwise
  * it runs the setup window and never comes back (the app restarts into the launcher when setup is done). -1: not this kind
  * of build. */
@@ -638,7 +659,7 @@ int ds_easy_install(const char **exe, const char **game, const char **data)
             [fm createDirectoryAtPath:[root stringByAppendingPathComponent:@"drive_c/Users/player/Documents"] withIntermediateDirectories:YES attributes:nil error:nil];
             NSString *log = [root stringByAppendingPathComponent:[cfg[@"log"] stringByAppendingString:@".log"]];
             if ([[fm attributesOfItemAtPath:log error:nil] fileSize] > 5000000) { NSString *old = [[log stringByDeletingPathExtension] stringByAppendingString:@".old.log"]; [fm removeItemAtPath:old error:nil]; [fm moveItemAtPath:log toPath:old error:nil]; }
-            freopen(log.fileSystemRepresentation, "a", stderr);
+            freopen(log.fileSystemRepresentation, "a", stderr); setvbuf(stderr, NULL, _IOLBF, 0);   /* a reopened stderr is fully buffered: _exit, a crash or a kill lost the log */
             setenv("DS_LOG_FILE", log.fileSystemRepresentation, 1);
             NSString *upd = [NSBundle.mainBundle.executablePath.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"update"];
             if ([fm isExecutableFileAtPath:upd]) { setenv("DS_UPDATER", upd.fileSystemRepresentation, 1); setenv("DS_UPDATE_BRANCH", "release", 1); setenv("DS_BUILT_COMMIT", [cfg[@"release"] ?: @"" UTF8String], 1); }

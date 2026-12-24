@@ -12,11 +12,12 @@ int main(int c, char **v) { @autoreleasepool {
         NSRect b = NSMakeRect(100, 100, 824, 824); NSBezierPath *clip = [NSBezierPath bezierPathWithRoundedRect:b xRadius:186 yRadius:186];
         NSImage *scene = th_scene(st, 824, 824, 1), *blur = th_frost(scene, 40);
         [NSGraphicsContext saveGraphicsState]; [clip addClip]; th_cover(scene, b, 1);
-        [[[NSGradient alloc] initWithStartingColor:th_rgba(0, 0, 0, 0.15) endingColor:th_rgba(0, 0, 0, 0.6)] drawInRect:b angle:-90];
+        [[[NSGradient alloc] initWithStartingColor:th_rgba(0, 0, 0, st == ThSuburb ? 0.05 : 0.15) endingColor:th_rgba(0, 0, 0, st == ThSuburb ? 0.22 : 0.6)] drawInRect:b angle:-90];
         th_glass(NSInsetRect(b, 120, 240), 46, th_rgba(1, 1, 1, 0.08), th_rgba(1, 1, 1, 0.3), 5, blur, b);
         [NSGraphicsContext restoreGraphicsState];
         NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new]; ps.alignment = NSTextAlignmentCenter; NSShadow *sh = [NSShadow new]; sh.shadowColor = th_rgba(0, 0, 0, 0.8); sh.shadowBlurRadius = 24;
         NSDictionary *at = @{NSFontAttributeName: th_title_font(st, t.length > 2 ? 230 : 290), NSForegroundColorAttributeName: th_text(st), NSParagraphStyleAttributeName: ps, NSShadowAttributeName: sh};
+        for (CGFloat f = t.length > 2 ? 230 : 290; [t sizeWithAttributes:at].width > 824 - 240 - 64; f -= 5) { NSMutableDictionary *m = [at mutableCopy]; m[NSFontAttributeName] = th_title_font(st, f); at = m; }   /* inside the glass */
         CGFloat h = [t sizeWithAttributes:at].height; [t drawInRect:NSMakeRect(100, 512 - h / 2, 824, h + 4) withAttributes:at];
         [NSGraphicsContext restoreGraphicsState]; return save(rep, v[4]);
     }

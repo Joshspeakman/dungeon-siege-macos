@@ -35,6 +35,15 @@ capture, no launch window),
 call), `W32_SEHLOG=1` (exceptions; crash addresses resolve to the original x86 instruction with `atos`), Ctrl-T /
 `kill -INFO <pid>` (a snapshot report, below).
 
+The downloaded app: `recomp/setup/make_release.sh <game folder> <tag>` builds "Dungeon Siege.app", `Dungeon-Siege.dmg`
+and `Dungeon-Siege.zip` in `~/ProjectBuilds/<clone's name>/release`. The app holds the runtime, the launch window, the
+recompiler scripts setup runs (`ship_tools.py`) and a toolkit (clang, lld, Python, Capstone: `make_toolkit.sh`);
+`setup.py` builds the game from the player's copy on their Mac, into `~/Games/Dungeon Siege`, and again by itself when an
+update changes those scripts. `check_release.py` fails the release for game code or files, pictures, a binary that needs a
+newer macOS than 14.0, this Mac's home folder in a file, or a part without its license text (`licenses.py`; the texts of
+the toolkit are in `setup/licenses/`). `setup/dev/dropin_test.sh` installs a built app in a scratch home folder and starts
+the game.
+
 Resolution: the game's `DungeonSiege.ini` decides it; when it has none, the app writes this screen's size (in points). `DS_RESOLUTION=1920x1080` sets another one at launch. The game's video options list the
 standard sizes that fit the screen, the screen's own size and its full Retina pixel size. The front-end menus are
 always 800×600 (the game's design) and are shown with bars at the sides.
