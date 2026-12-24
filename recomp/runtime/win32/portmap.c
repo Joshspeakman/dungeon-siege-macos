@@ -2,7 +2,8 @@
  * (what Microsoft's DirectPlay did with its UPnP helper). While hosting, UDP 2302 (the game) and 6073 (enumeration)
  * are mapped on the router with NAT-PMP (RFC 6886), or failing that UPnP IGD (WANIPConnection / WANPPPConnection);
  * the mapping is renewed while the game runs and removed when hosting ends. The router's public address is also
- * learned, so the game can show it. DS_NO_PORTMAP=1 leaves the router alone. */
+ * learned, so the game can show it. DS_NO_PORTMAP=1 leaves the router alone, and so does a test run
+ * (DS_TEST) unless DS_PORTMAP_TEST=1. */
 #include <arpa/inet.h>
 #include <net/route.h>
 #include <netinet/in.h>
@@ -195,8 +196,13 @@ static int upnp_map(uint16_t port, uint32_t lan, int add)
 }
 
 /* ---- the router's public address (for showing to the player) ---- */
+static int portmap_off(void)
+{
+    return getenv("DS_NO_PORTMAP") || (getenv("DS_TEST") && !getenv("DS_PORTMAP_TEST"));
+}
 uint32_t portmap_public_ip(void)
 {
+    if (portmap_off()) return 0;
     pthread_mutex_lock(&pm_lock);
     if (!public_tried) {
         public_tried = 1;
@@ -247,7 +253,7 @@ static void *pm_thread(void *arg)
 }
 void portmap_open(uint16_t game_port, uint16_t enum_port)
 {
-    if (getenv("DS_NO_PORTMAP")) return;
+    if (portmap_off()) return;
     portmap_public_ip();
     pthread_mutex_lock(&pm_lock);
     if (pm.active) { pthread_mutex_unlock(&pm_lock); return; }

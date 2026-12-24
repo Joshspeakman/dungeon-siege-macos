@@ -16,9 +16,9 @@ def check(repo):
         common = ['clang', '-O1', '-g', '-ffp-contract=off', '-ffunction-sections', '-fdata-sections',
             '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-mllvm', '-asan-globals=0',
             '-I'+str(runtime), '-I'+str(runtime/'win32'), '-I'+str(repo/'recomp/third_party/vulkan/include')]
-        cases = [('vm_gap', []), ('heap_lifecycle', ['heap','vm']), ('thread_lifecycle', ['core','threads','loader','heap','vm']), ('wait_all', ['core','threads','loader','heap','vm']), ('handle_race', ['core','threads','loader','heap','vm']),
-            ('path_race',['files']), ('file_layers',['core','threads','loader','heap','vm','files']), ('iface_lifecycle',['heap','vm']), ('dp8_large',['dp8proto']),
-            ('message_queue',[]), ('pixel_conversion',[]), ('audio_mix',[]),
+        cases = [('vm_gap', []), ('heap_lifecycle', ['heap','vm']), ('thread_lifecycle', ['core','threads','loader','heap','vm']), ('wait_all', ['core','threads','loader','heap','vm']), ('wait_any', ['core','threads','loader','heap','vm']), ('handle_race', ['core','threads','loader','heap','vm']),
+            ('path_race',['files']), ('file_layers',['core','threads','loader','heap','vm','files']), ('file_limit',['core','threads','loader','heap','vm','files']), ('iface_lifecycle',['heap','vm']), ('dp8_large',['dp8proto']),
+            ('message_queue',[]), ('pixel_conversion',[]), ('audio_mix',[]), ('audio_lock',[]),
             ('vulkan_lifecycle',['vulkan_gen','heap','vm']), ('vulkan_lookup',['vulkan_gen','heap','vm'])]
         cases.extend([('eax_mixer', []), ('eax_reverb', [])])
         fixture=temp/'dispatch_fixture.c'
@@ -32,7 +32,7 @@ def check(repo):
             test = tests / (base+'_test.c')
             if not test.exists() or (len(sys.argv)>1 and case not in sys.argv[1:]): continue
             extra=[]
-            if case in ('audio_mix','eax_mixer','eax_reverb') and (runtime/'win32/eax_reverb.c').exists(): extra.append(str(runtime/'win32/eax_reverb.c'))
+            if case in ('audio_mix','audio_lock','eax_mixer','eax_reverb') and (runtime/'win32/eax_reverb.c').exists(): extra.append(str(runtime/'win32/eax_reverb.c'))
             if case=='dispatch_perf': extra += [str(runtime/'rt.c'), str(fixture)]
             if case.startswith('df_frame'): extra += ['-DDF_EDITION','-DDF'+case[-1]+'_EDITION']
             exe=temp/case
@@ -46,7 +46,12 @@ def check(repo):
                     e=dict(env)
                     if case=='dispatch_perf': e['RT_DISPATCH_CACHE']=mode
                     if mode=='drop': e['DP8_DROP']='10'
-                    subprocess.run([str(exe)],stdout=out,stderr=out,check=True,timeout=180,env=e)
+                    start=None
+                    if case=='file_limit':                     # started like an app opened from the Finder: 256 open files
+                        import resource
+                        e['FILE_LIMIT_STARTED']='256'
+                        start=lambda: resource.setrlimit(resource.RLIMIT_NOFILE,(256,resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+                    subprocess.run([str(exe)],stdout=out,stderr=out,check=True,timeout=180,env=e,preexec_fn=start)
                 results.append({'case':case,'passed':True})
             except Exception as e:
                 results.append({'case':case,'passed':False,'error':str(e)})

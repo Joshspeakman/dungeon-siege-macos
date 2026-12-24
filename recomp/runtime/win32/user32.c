@@ -137,15 +137,15 @@ static void move(Ctx *c, Win *w, int x, int y, int cx, int cy, int nomove, int n
 void w32_set_window_pos(Ctx *c, uint32_t hwnd, int x, int y, int cx, int cy, uint32_t fl)
 {
     Win *w = W(hwnd); if (!w) return;
+    if (fl & 0x40) w->visible = 1;                     /* before move() tells the host: a window shown by this alone appears */
     move(c, w, x, y, cx, cy, fl & 2, fl & 1);
-    if (fl & 0x40) w->visible = 1;
 }
 IMPL(user32, SetWindowPos)
 {
     Win *w = W(ARG(0)); uint32_t fl = ARG(6); if (!w) RET(0, 7);
-    move(c, w, (int)ARG(2), (int)ARG(3), (int)ARG(4), (int)ARG(5), fl & 2, fl & 1);
-    if (fl & 0x40) w->visible = 1;
+    if (fl & 0x40) w->visible = 1;                     /* SWP_SHOWWINDOW / SWP_HIDEWINDOW: before the host hears of the move */
     if (fl & 0x80) w->visible = 0;
+    move(c, w, (int)ARG(2), (int)ARG(3), (int)ARG(4), (int)ARG(5), fl & 2, fl & 1);
     RET(1, 7);
 }
 IMPL(user32, MoveWindow) { Win *w = W(ARG(0)); if (!w) RET(0, 6); move(c, w, (int)ARG(1), (int)ARG(2), (int)ARG(3), (int)ARG(4), 0, 0); RET(1, 6); }
@@ -484,6 +484,14 @@ IMPL(user32, GetSystemMetrics)
     case 32: case 33: RET(4, 1);
     case 36: case 37: RET(4, 1);
     case 43: RET(3, 1);
+    case 28: RET(112, 1); case 29: RET(27, 1);          /* SM_CXMIN, SM_CYMIN */
+    case 30: case 31: RET(18, 1);                        /* SM_CXSIZE, SM_CYSIZE */
+    case 34: RET(112, 1); case 35: RET(27, 1);          /* SM_CXMINTRACK, SM_CYMINTRACK */
+    case 45: case 46: RET(2, 1);                         /* SM_CXEDGE, SM_CYEDGE */
+    case 59: RET((uint32_t)w32_screen_w + 12, 1); case 60: RET((uint32_t)w32_screen_h + 12, 1);   /* SM_CXMAXTRACK, SM_CYMAXTRACK */
+    case 61: RET((uint32_t)w32_screen_w + 8, 1);       /* SM_CXMAXIMIZED, SM_CYMAXIMIZED (the work area: a 30-pixel taskbar) */
+    case 62: RET((uint32_t)w32_screen_h - 30 + 8, 1);
+    case 63: RET(1, 1);                                  /* SM_NETWORK */
     case 80: RET(1, 1);
     }
     RET(0, 1);

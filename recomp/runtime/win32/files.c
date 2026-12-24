@@ -5,6 +5,19 @@
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/resource.h>
+
+/* Windows lets a program keep thousands of files open. An app opened from the Finder starts with macOS's limit of 256
+ * open files (a terminal usually allows far more), and past it CreateFile fails: a game with many mods and saves gets
+ * closer to it than one without. Raised before the game runs: to 10240, or the hard limit if that is lower. */
+__attribute__((constructor)) static void raise_open_file_limit(void)
+{
+    struct rlimit r; rlim_t want = 10240;
+    if (getrlimit(RLIMIT_NOFILE, &r)) return;
+    if (r.rlim_max != RLIM_INFINITY && r.rlim_max < want) want = r.rlim_max;
+    if (r.rlim_cur == RLIM_INFINITY || r.rlim_cur >= want) return;
+    r.rlim_cur = want; setrlimit(RLIMIT_NOFILE, &r);
+}
 
 char w32_drive_c[1024];                /* host directory for C:\ (other than the game folder) */
 char w32_cwd[1024] = "C:\\GOG Games\\Dungeon Siege";
@@ -338,11 +351,25 @@ void w32_file_closed(HObj *o)
     if (o->type == H_FILE) { File *f = o->p; close(f->fd); free(f); }
     else if (o->type == H_MAPPING) mapping_release(o->p);
 }
+/* With an OVERLAPPED, the file offset is its Offset/OffsetHigh (+8, +12), not the handle's pointer. The transfer is done at
+ * once, as a disk file on a handle opened without FILE_FLAG_OVERLAPPED: Internal (+0) = the status, InternalHigh (+4) =
+ * bytes moved, and its event (+16), if any, is set */
+int w32_event_set(uint32_t h);
+static ssize_t ov_io(uint32_t ov, int fd, void *p, uint32_t n, int write_)
+{
+    if (!ov) return write_ ? write(fd, p, n) : read(fd, p, n);
+    off_t off = (off_t)(((uint64_t)rt_r32(G_MEM, ov + 12) << 32) | rt_r32(G_MEM, ov + 8));
+    ssize_t r = write_ ? pwrite(fd, p, n, off) : pread(fd, p, n, off);
+    if (r >= 0) lseek(fd, off + r, SEEK_SET);                /* a synchronous handle's pointer moves past it */
+    rt_w32(G_MEM, ov, r >= 0 ? 0 : 0xc0000185u); rt_w32(G_MEM, ov + 4, r > 0 ? (uint32_t)r : 0);
+    if (rt_r32(G_MEM, ov + 16)) w32_event_set(rt_r32(G_MEM, ov + 16));
+    return r;
+}
 IMPL(kernel32, ReadFile)
 {
     HObj *o = h_get(ARG(0), H_FILE); uint32_t buf = ARG(1), n = ARG(2), rd = ARG(3);
     if (!o) { w32_set_last_error(c, 6); RET(0, 5); }
-    ssize_t r = read(((File *)o->p)->fd, GP(buf), n);
+    ssize_t r = ov_io(ARG(4), ((File *)o->p)->fd, GP(buf), n, 0);
     if (rd) rt_w32(G_MEM, rd, r > 0 ? (uint32_t)r : 0);
     RET(r >= 0, 5);
 }
@@ -350,7 +377,7 @@ IMPL(kernel32, WriteFile)
 {
     HObj *o = h_get(ARG(0), H_FILE); uint32_t buf = ARG(1), n = ARG(2), wr = ARG(3);
     if (!o) { w32_set_last_error(c, 6); RET(0, 5); }
-    ssize_t r = write(((File *)o->p)->fd, GP(buf), n);
+    ssize_t r = ov_io(ARG(4), ((File *)o->p)->fd, GP(buf), n, 1);
     if (wr) rt_w32(G_MEM, wr, r > 0 ? (uint32_t)r : 0);
     RET(r >= 0, 5);
 }
