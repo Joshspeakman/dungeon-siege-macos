@@ -26,6 +26,17 @@ MARKS = [
     (b"FT_Init_FreeType", "FreeType"), (b"libpng error", "libpng"), (b"JPEGLIB", "libjpeg"), (b"vorbis_info_init", "Vorbis"), (b"libusb_", "libusb"),
     (b"lua_newstate", "Lua"), (b"curl_easy_init", "curl"), (b"enet_host_create", "ENet"), (b"zlib 1.", "zlib"), (b" deflate 1.", "zlib"), (b" inflate 1.", "zlib"),
 ]
+# Libraries inside one of those: bytes that give them away -> the name it is listed under, and how the library's own
+# heading (a line between two of "=====") begins in that text.
+PARTS = [
+    (b"-polly-", "LLVM", "Polly"), (b"/External/isl/", "LLVM", "isl"), (b"sioimath", "LLVM", "IMath"), (b"ZSTD_CCtx", "LLVM", "Zstandard"),
+    (b"XXH3", "LLVM", "xxHash"), (b"llvm_blake3", "LLVM", "BLAKE3"), (b"llvm_regcomp", "LLVM", "Regular expressions"),
+    (b"ConvertUTF", "LLVM", "Unicode conversion"), (b"OPENSSL_init_ssl", "Python libraries", "OpenSSL"),
+    (b"SQLite format 3", "Python libraries", "SQLite"), (b"expat_2.", "Python libraries", "Expat"), (b"ffi_call", "Python libraries", "libffi"),
+    (b"mpd_qadd", "Python libraries", "mpdecimal"), (b"libbzip2: internal error", "Python libraries", "bzip2"),
+    (b"lzma_code", "Python libraries", "XZ Utils"), (b"__uuid_generate_time", "Python libraries", "libuuid"),
+    (b"Hacl_Hash", "Python libraries", "HACL*"), (b"blake2b_", "Python libraries", "BLAKE2"),
+]
 SYSTEM = ("/usr/lib/", "/System/")
 
 
@@ -115,6 +126,8 @@ def problems(app, cfg):
         if os.path.isdir(os.path.join(tp, d)) and d not in listed:
             out.append('recomp/third_party/%s is in neither "licenses" nor "third_party_unused" of game.json' % d)
     n = 0
+    texts = {c["name"]: "\n" + open(os.path.join(HERE, c["text"]), encoding="utf-8").read() for c in own + tools
+             if os.path.exists(os.path.join(HERE, c["text"]))}
     for name, data, tool in binaries(app):                       # nothing compiled holds a library that isn't listed
         if data is None:                                         # a Python package in the toolkit
             pkg = os.path.basename(name).split("-")[0]
@@ -124,6 +137,9 @@ def problems(app, cfg):
         n += 1
         for lib in sorted({lib for mark, lib in MARKS if mark in data} - names[tool]):
             out.append("%s contains %s, which has no licence in the list" % (name, lib))
+        for mark, lib, part in PARTS:
+            if lib in names[tool] and mark in data and "=====\n" + part not in texts.get(lib, ""):
+                out.append("%s contains %s, whose licence is not in %s" % (name, part, file_name({"name": lib})))
     if n < 2:
         out.append("only %d compiled files were looked at: the app or its toolkit is missing" % n)
     return out

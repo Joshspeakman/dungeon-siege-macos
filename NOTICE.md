@@ -4,9 +4,9 @@
 the executable of a copy the user owns, after verifying its checksum, and the app reads the game's data from that copy.
 
 In the downloaded app only, to build the game on the player's Mac (`recomp/setup/make_toolkit.sh`):
-- **LLVM, Clang and LLD** (Apache-2.0 with LLVM exceptions). https://llvm.org
+- **LLVM, Clang and LLD** (Apache-2.0 with LLVM exceptions), with Polly (the same), isl and IMath (both MIT) in them. https://llvm.org
 - **Python** (PSF License 2), built by python-build-standalone, with OpenSSL, SQLite, Expat, libffi, mpdecimal, bzip2, XZ
-  Utils, HACL* and BLAKE2 in it. https://www.python.org, https://github.com/astral-sh/python-build-standalone
+  Utils, libuuid, HACL* and BLAKE2 in it. https://www.python.org, https://github.com/astral-sh/python-build-standalone
 - **Capstone** (BSD). https://www.capstone-engine.org
 
 The app has the full license texts in `Contents/Resources/Licenses` (Dungeon Siege menu > Licenses...);
