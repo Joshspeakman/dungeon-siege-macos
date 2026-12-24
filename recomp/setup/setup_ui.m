@@ -530,7 +530,7 @@ static NSRect window_in(NSView *v, ArtView *art) { return [v convertRect:art.bou
         NSTask *t = [NSTask new]; NSPipe *pipe = [NSPipe pipe];
         t.executableURL = [NSURL fileURLWithPath:[tools stringByAppendingPathComponent:@"python/bin/python3"]];
         t.arguments = @[[res stringByAppendingPathComponent:@"setup.py"], @"--game", game ?: @"", @"--root", root, @"--setup", res, @"--tools", tools, @"--config", config_path ?: [res stringByAppendingPathComponent:@"game.json"]];
-        t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": user_home(), @"LANG": @"en_US.UTF-8"};
+        t.environment = @{@"PATH": @"/usr/bin:/bin", @"HOME": user_home(), @"LANG": @"en_US.UTF-8", @"PYTHONPYCACHEPREFIX": [root stringByAppendingPathComponent:@".setup/pycache"]};   /* (no __pycache__ in the app: its signature covers every file) */
         t.standardOutput = pipe; t.standardError = [NSFileHandle fileHandleForWritingAtPath:@"/dev/null"];
         self->_task = t;
         __block NSMutableData *buf = [NSMutableData data]; __block NSString *lastError = nil; __block BOOL done = NO;
