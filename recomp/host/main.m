@@ -596,7 +596,7 @@ static int bundle_launch(const char *argv0, const char **exe, const char **game,
         NSString *old = [[log stringByDeletingPathExtension] stringByAppendingString:@".old.log"];
         [fm removeItemAtPath:old error:nil]; [fm moveItemAtPath:log toPath:old error:nil];
     }
-    freopen(log.fileSystemRepresentation, "a", stderr);
+    freopen(log.fileSystemRepresentation, "a", stderr); setvbuf(stderr, NULL, _IOLBF, 0);   /* a reopened stderr is fully buffered: a crash or a kill lost the end of the log */
     setenv("DS_LOG_FILE", log.fileSystemRepresentation, 1);                                      /* crash reports attach this log */
     NSString *upd = [bin stringByAppendingPathComponent:@"update"];
     if ([fm isExecutableFileAtPath:upd] && cfg[@"branch"]) {                                       /* the launcher's Updates row */
