@@ -368,9 +368,10 @@ developer builds and test switches: [recomp/README.md](recomp/README.md).
 
 ## Legal
 
+The downloaded app carries the license of everything in it: Dungeon Siege menu > **Licenses...** opens the folder.
+
 This project contains no game code, data or assets. The game's executable is recompiled on your own Mac from your own
 legally obtained copy, and the app reads the game's data and art from that copy at run time; nothing derived from the
 game is stored in this repository. It does not remove copy protection. Dungeon Siege is a trademark of its respective
 owners; this project is not affiliated with them. The project's own code is MIT-licensed ([LICENSE](LICENSE)); credits
-are in [NOTICE.md](NOTICE.md). The downloaded app carries the license of everything in it: Dungeon Siege menu >
-**Licenses...** opens the folder.
+are in [NOTICE.md](NOTICE.md).
