@@ -170,7 +170,7 @@ static OSStatus render(void *u, AudioUnitRenderActionFlags *fl, const AudioTimeS
 {
     (void)u; (void)fl; (void)ts; (void)bus;
     float *out = io->mBuffers[0].mData; memset(out, 0, frames * 8);
-    if (pthread_mutex_trylock(&lock)) return 0;
+    pthread_mutex_lock(&lock);                               /* the calls that hold it are short; giving up here was a gap in the sound */
     if (frames > slice_max) slice_max = frames;
     if (frames <= SLICE) memset(send, 0, frames * sizeof(float));
     if (primary_playing) for (int k = 0; k < NBUF; k++) {
@@ -228,7 +228,7 @@ static OSStatus render(void *u, AudioUnitRenderActionFlags *fl, const AudioTimeS
     if (getenv("W32_AUDIO_MUTE")) memset(out, 0, frames * 8);
     return 0;
 }
-static int start_output(void)
+static int open_output(void)
 {
     if (au) return 0;
     AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple, 0, 0};
@@ -241,6 +241,11 @@ static int start_output(void)
     AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &rc, sizeof rc);
     if (AudioUnitInitialize(au) || AudioOutputUnitStart(au)) { AudioComponentInstanceDispose(au); au = 0; return -1; }
     return 0;
+}
+static int start_output(void)                               /* once, whichever threads ask */
+{
+    static pthread_mutex_t opening = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&opening); int r = open_output(); pthread_mutex_unlock(&opening); return r;
 }
 static void set_format(Buf *b, uint32_t wfx)
 {
@@ -327,9 +332,10 @@ static void b_Lock(Ctx *c)
     RET(DS_OK, 8);
 }
 static void b_Play(Ctx *c)
-{ AUDIO_GUARD;
+{
+    if (start_output()) RET(DSERR_GENERIC, 4);              /* not under the lock: the device may ask for sound before it returns */
+    AUDIO_GUARD;
     Buf *b = B(ARG(0)); if (!b) RET(DSERR_INVALIDPARAM, 4);
-    if (start_output()) RET(DSERR_GENERIC, 4);
     b->looping = (ARG(3) & DSBPLAY_LOOPING) != 0;
     if (b->primary) primary_playing = 1; else b->playing = 1;
     LOG("play %s looping %d\n", b->primary ? "primary" : "secondary", b->looping);
@@ -380,6 +386,7 @@ static void d_CreateSoundBuffer(Ctx *c)
     if (!b->primary) {
         if (!wfx || bytes < 4) { b->used = 0; RET(DSERR_INVALIDPARAM, 4); }
         b->size = bytes / b->align * b->align; b->mem = heap_alloc(w32_process_heap, 8, b->size);
+        if (!b->mem) { b->used = 0; fprintf(stderr, "dsound: no memory for a %u-byte buffer\n", b->size); RET(0x8007000eu, 4); }   /* DSERR_OUTOFMEMORY */
         b->mem_refs = malloc(sizeof *b->mem_refs); *b->mem_refs = 1;
         memset(GP(b->mem), b->bits == 8 ? 0x80 : 0, b->size);
     }
