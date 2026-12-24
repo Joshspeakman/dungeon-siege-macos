@@ -204,7 +204,10 @@ static void surface_create(DSRRenderer *r, const uint32_t *p, uint32_t size)
         s->tex = [r->dev newTextureWithDescriptor:d];
     } else {
         MTLPixelFormat pf = fmt == 3 ? MTLPixelFormatDepth32Float : MTLPixelFormatBGRA8Unorm;
-        if (r->scale > 1 && (kind == 1 || kind == 2) && w == r->mode_w && h == r->mode_h) s->sc = r->scale;   /* the screen's targets */
+        /* the screen's targets, and the plain offscreen surfaces that fit the screen: the game copies parts of the screen
+         * into these and back (its cursor's save-under, 64x64 in a 128x128 surface), which at the game's own size would
+         * come back blurred, the patch around the cursor drawn smaller and larger again every frame */
+        if (r->scale > 1 && (((kind == 1 || kind == 2) && w == r->mode_w && h == r->mode_h) || (kind == 4 && r->mode_w && w <= r->mode_w && h <= r->mode_h))) s->sc = r->scale;
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pf width:(NSUInteger)lroundf(w * s->sc) height:(NSUInteger)lroundf(h * s->sc) mipmapped:NO];
         d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget; d.storageMode = MTLStorageModePrivate;   // XRGB targets: alpha is never read back as destination alpha
         s->tex = [r->dev newTextureWithDescriptor:d];
@@ -264,6 +267,14 @@ static void quad(DSRRenderer *r, uint32_t dst, const int32_t *drect, uint32_t sr
     q.dst[0] = drect[0] / (float)d->w; q.dst[1] = drect[1] / (float)d->h; q.dst[2] = drect[2] / (float)d->w; q.dst[3] = drect[3] / (float)d->h;
     if (fill == 2) { q.src[0] = srect[0] / 256.0f; q.src[1] = srect[1] / 256.0f; q.src[2] = srect[2] / 256.0f; q.src[3] = srect[3] / 256.0f; }
     else if (s) { float sw = s->w, sh = s->h; q.src[0] = srect[0] / sw; q.src[1] = srect[1] / sh; q.src[2] = srect[2] / sw; q.src[3] = srect[3] / sh; }
+    if (fill == 0 && s && s->sc == d->sc && d->sc != 1) {
+        /* a copy between surfaces of the same interface size: both rectangles on whole texels, so each texel is taken
+         * once. At a fractional size a rectangle at an odd position starts halfway into a texel (150%: x 379 -> 568.5),
+         * and point sampling there repeats or skips a row or column (the cursor's save-under, every frame) */
+        float k = d->sc, tdw = d->tex.width, tdh = d->tex.height, tsw = s->tex.width, tsh = s->tex.height;
+        q.dst[0] = floorf(drect[0] * k + 0.5f) / tdw; q.dst[1] = floorf(drect[1] * k + 0.5f) / tdh; q.dst[2] = floorf(drect[2] * k + 0.5f) / tdw; q.dst[3] = floorf(drect[3] * k + 0.5f) / tdh;
+        q.src[0] = floorf(srect[0] * k + 0.5f) / tsw; q.src[1] = floorf(srect[1] * k + 0.5f) / tsh; q.src[2] = floorf(srect[2] * k + 0.5f) / tsw; q.src[3] = floorf(srect[3] * k + 0.5f) / tsh;
+    }
     q.color[0] = ((color >> 16) & 255) / 255.0f; q.color[1] = ((color >> 8) & 255) / 255.0f; q.color[2] = (color & 255) / 255.0f; q.color[3] = ((color >> 24) & 255) / 255.0f;
     q.mode[0] = fill == 1;
     id<MTLRenderCommandEncoder> e = enc_for(r, dst, 0); if (!e) return;
