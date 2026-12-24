@@ -17,7 +17,7 @@ REPO_NAME="$(basename "$ROOT")"; B="$HOME/ProjectBuilds/$REPO_NAME"; REL="$B/rel
 [ -e "$HERE/work" ] || { ln -s "$B/recomp/work" "$HERE/work"; C="$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)"; grep -qxF recomp/work "$C/info/exclude" || echo recomp/work >> "$C/info/exclude"; }
 if [ -L "$HERE/.venv" ] && [ ! -e "$HERE/.venv" ]; then rm -f "${HERE:?}/.venv"; fi   # a link left dangling by a moved build folder
 [ -x "$HERE/.venv/bin/python" ] || { python3 -m venv "$HERE/.venv"; "$HERE/.venv/bin/pip" install -q capstone==5.0.7 unicorn==2.1.4; }
-TK="$HOME/ProjectBuilds/_toolkit/toolkit-2.tar.xz"; [ -f "$TK" ] || "$S/make_toolkit.sh" "$TK"
+TK="$HOME/ProjectBuilds/_toolkit/toolkit-3.tar.xz"; [ -f "$TK" ] || "$S/make_toolkit.sh" "$TK"
 export HERE; if [ -n "$(j deps)" ]; then DEPS="$(cd "$HERE" && bash "$(j deps)" | tail -1)"; export DEPS; fi   # libraries built for this release's macOS (Homeworld: SDL, glslang): $DEPS
 if [ -z "${SKIP_FULL_BUILD:-}" ]; then echo "== full build (for the runtime's objects and to prove this tree builds)"; (cd "$HERE"; GAME="$GAME" bash -c "$(j build)" 2>&1 | tail -2); fi
 OUT="$HERE/$OUTREL"; O="$OUT/obj/easy"; rm -rf "${O:?}"; mkdir -p "$O" "$OUT/obj/host"; export OUT

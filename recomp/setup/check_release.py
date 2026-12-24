@@ -2,16 +2,18 @@
 """check_release.py <App.app> <game folder> <game.json>: fails if a release has something it must not, or lacks a licence.
 
 No game files by name, no pictures, sound or video but the app's icon (game.json "own_media" names others the project made).
-No file may contain stretches of the game's own executable code, or name the home folder of the Mac it was built on.
-Everything compiled runs on the macOS the app is for, those in toolkit.tar.xz included. Every third-party part has its
-licence text in the app (licenses.py)."""
-import json, os, struct, sys
+No file may contain stretches of the game's own executable code, or name the home folder or the source folder of the Mac it
+was built on (those in toolkit.tar.xz included), and that archive may not name the account as its files' owner. Everything
+compiled runs on the macOS the app is for. Every third-party part has its licence text in the app (licenses.py)."""
+import json, os, struct, sys, tarfile
 import licenses
 
 app, game, cfgp = sys.argv[1:4]
 cfg = json.load(open(cfgp))
 BAD = (".exe", ".dll", ".mpq", ".lng", ".bik", ".smk", ".wav", ".m3d", ".asi", ".tank", ".dsmap", ".dsres")
-HOME = os.path.expanduser("~").encode()
+HOME = os.path.expanduser("~")
+SOURCE = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+BUILDER = sorted({p.encode() for p in (HOME, os.path.realpath(HOME), SOURCE)})
 ALLOW_LIST = os.path.join("Resources", "setup", "lists")
 
 
@@ -110,20 +112,30 @@ for base, _, names in os.walk(app):
         d = open(p, "rb").read()
         if any(s in d for s in samples):
             problems.append("contains the game's code: " + p)
-        if HOME in d:
-            problems.append("names this Mac's home folder: " + p)
+        if any(b in d for b in BUILDER):
+            problems.append("names a folder of the Mac it was built on: " + p)
         if media(d[:12]) and not any(name in s.get("own_media", []) for s in licenses.settings(cfg)):
             problems.append("a picture, sound or video: " + p)
 target = tuple(int(x) for x in os.environ.get("MACOSX_DEPLOYMENT_TARGET", "14.0").split(".")[:2])
 oldest = []
 for name, d, _ in licenses.binaries(app):
     if d is not None:
-        if HOME in d and name.startswith("toolkit"):
-            problems.append("names this Mac's home folder: " + name)
         m = minos(d)
         oldest.append(m or (0, 0))
         if m is None or m > target:
             problems.append("%s needs macOS %s, the app is for %d.%d" % (name, "%d.%d" % m if m else "(unknown)", *target))
+toolkit = os.path.join(app, "Contents", "Resources", "setup", "toolkit.tar.xz")
+if os.path.exists(toolkit):
+    with tarfile.open(toolkit, "r|xz") as t:
+        owners = set()
+        for e in t:
+            owners |= {e.uname, e.gname}
+            if e.isfile():
+                d = t.extractfile(e).read()
+                if any(b in d for b in BUILDER):
+                    problems.append("names a folder of the Mac it was built on: toolkit.tar.xz: " + e.name)
+    if os.path.basename(HOME) in owners:
+        problems.append("toolkit.tar.xz names the account it was made on as its files' owner")
 problems += licenses.problems(app, cfg)
 for p in problems:
     print("RELEASE CHECK FAILED:", p)

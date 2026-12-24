@@ -27,5 +27,5 @@ find "$P/lib" -maxdepth 1 \( -name 'tcl*' -o -name 'tk*' -o -name 'itcl*' -o -na
 find "$L/site-packages" -maxdepth 1 -name 'pip-*.dist-info' -exec rm -rf {} +; rm -f "$L"/lib-dynload/_tkinter.*; find "$P/bin" ! -type d ! -name 'python3.12' ! -name 'python3' -exec rm -f {} +
 "$P/bin/python3" -I -c 'import capstone, ctypes, hashlib, json, lzma, sqlite3, ssl, struct, subprocess, tarfile, zlib; assert capstone.cs_version()[0] == 5'
 find "$P" -name '__pycache__' -type d -prune -exec rm -rf {} +
-tar -C "$T" -cf - llvm python | xz -T0 -6 > "$OUT"
+tar --uid 0 --gid 0 --uname "" --gname "" -C "$T" -cf - llvm python | xz -T0 -6 > "$OUT"   # (without the account name of the Mac it is made on)
 ls -la "$OUT" | awk '{printf "toolkit: %.0f MB\n", $5 / 1048576}'
