@@ -5,11 +5,11 @@
 #import <Cocoa/Cocoa.h>
 #import <CoreImage/CoreImage.h>
 
-typedef NS_ENUM(int, ThStyle) { ThStone, ThIron, ThBronze, ThTactical };
+typedef NS_ENUM(int, ThStyle) { ThStone, ThIron, ThBronze, ThTactical, ThSuburb };
 
 static ThStyle th_style(NSString *s)
 {
-    return [s isEqual:@"iron"] ? ThIron : [s isEqual:@"bronze"] ? ThBronze : [s isEqual:@"tactical"] ? ThTactical : ThStone;
+    return [s isEqual:@"iron"] ? ThIron : [s isEqual:@"bronze"] ? ThBronze : [s isEqual:@"tactical"] ? ThTactical : [s isEqual:@"suburb"] ? ThSuburb : ThStone;
 }
 static NSColor *th_rgba(CGFloat r, CGFloat g, CGFloat b, CGFloat a) { return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a]; }
 static NSColor *th_rgb(CGFloat r, CGFloat g, CGFloat b) { return th_rgba(r, g, b, 1); }
@@ -19,20 +19,22 @@ static NSColor *th_accent(ThStyle s, CGFloat a)
     case ThStone: return th_rgba(0.80, 0.16, 0.10, a);
     case ThIron: return th_rgba(0.85, 0.58, 0.20, a);
     case ThBronze: return th_rgba(0.92, 0.42, 0.10, a);
+    case ThSuburb: return th_rgba(0.33, 0.78, 0.24, a);
     default: return th_rgba(0.16, 0.70, 0.70, a);
     }
 }
-static NSColor *th_text(ThStyle s) { return s == ThTactical ? th_rgb(0.90, 0.94, 0.94) : th_rgb(0.95, 0.92, 0.85); }
-static NSColor *th_dim(ThStyle s) { return s == ThTactical ? th_rgb(0.58, 0.68, 0.69) : th_rgb(0.68, 0.64, 0.57); }
+static NSColor *th_text(ThStyle s) { return s == ThTactical ? th_rgb(0.90, 0.94, 0.94) : s == ThSuburb ? th_rgb(0.97, 0.98, 1.0) : th_rgb(0.95, 0.92, 0.85); }
+static NSColor *th_dim(ThStyle s) { return s == ThTactical ? th_rgb(0.58, 0.68, 0.69) : s == ThSuburb ? th_rgb(0.76, 0.83, 0.94) : th_rgb(0.68, 0.64, 0.57); }
 static NSFont *th_font(ThStyle s, CGFloat size, BOOL bold)
 {
     NSFont *f = s == ThTactical ? [NSFont fontWithName:bold ? @"Arial-BoldMT" : @"ArialMT" size:size]
-                                : ([NSFont fontWithName:bold ? @"Copperplate-Bold" : @"Copperplate-Light" size:size] ?: [NSFont fontWithName:@"Copperplate" size:size]);
+              : s == ThSuburb ? [NSFont fontWithName:bold ? @"ArialRoundedMTBold" : @"AvenirNext-Medium" size:size]
+                              : ([NSFont fontWithName:bold ? @"Copperplate-Bold" : @"Copperplate-Light" size:size] ?: [NSFont fontWithName:@"Copperplate" size:size]);
     return f ?: [NSFont systemFontOfSize:size weight:bold ? NSFontWeightSemibold : NSFontWeightRegular];
 }
 static NSFont *th_title_font(ThStyle s, CGFloat size)
 {
-    return (s == ThTactical ? [NSFont fontWithName:@"Arial-Black" size:size] : [NSFont fontWithName:@"Copperplate-Bold" size:size]) ?: [NSFont boldSystemFontOfSize:size];
+    return [NSFont fontWithName:s == ThTactical ? @"Arial-Black" : s == ThSuburb ? @"ArialRoundedMTBold" : @"Copperplate-Bold" size:size] ?: [NSFont boldSystemFontOfSize:size];
 }
 
 /* ---- the picture ---- */
@@ -90,6 +92,26 @@ static void th_skyline(CGFloat w, CGFloat ground, int seed, NSColor *c, NSColor 
         x += bw + 2;
     }
 }
+/* a house with a pitched roof, a chimney, a door and windows; u: a unit of about a door's width */
+static void th_house(CGFloat x, CGFloat ground, CGFloat u, NSColor *wall, NSColor *roof, BOOL flip)
+{
+    CGFloat w = 9 * u, h = 4.6 * u, d = flip ? -1 : 1, cx = x + w / 2;
+    [roof setFill]; NSRectFill(NSMakeRect(cx + d * 2.4 * u - 0.6 * u, ground + h, 1.2 * u, 4 * u));
+    [wall setFill]; NSRectFill(NSMakeRect(x, ground, w, h));
+    NSBezierPath *p = [NSBezierPath bezierPath]; [p moveToPoint:NSMakePoint(x - 0.9 * u, ground + h)]; [p lineToPoint:NSMakePoint(cx - d * 1.2 * u, ground + h + 3.6 * u)];
+    [p lineToPoint:NSMakePoint(x + w + 0.9 * u, ground + h)]; [p closePath]; [roof setFill]; [p fill];
+    [th_rgb(0.98, 0.98, 0.95) setFill];
+    for (int k = 0; k < 2; k++) NSRectFill(NSMakeRect(cx + d * (k ? 2.9 : -2.9) * u - 1.1 * u, ground + 1.5 * u, 2.2 * u, 2 * u));
+    [th_rgb(0.36, 0.60, 0.86) setFill];
+    for (int k = 0; k < 2; k++) for (int q = 0; q < 2; q++) NSRectFill(NSMakeRect(cx + d * (k ? 2.9 : -2.9) * u + (q ? 0.08 : -0.88) * u, ground + 1.7 * u, 0.8 * u, 1.6 * u));
+    [th_rgb(0.62, 0.20, 0.16) setFill]; NSRectFill(NSMakeRect(cx - 0.75 * u, ground, 1.5 * u, 2.9 * u));
+}
+static void th_tree(CGFloat x, CGFloat ground, CGFloat u, NSColor *leaf)
+{
+    [th_rgb(0.36, 0.24, 0.15) setFill]; NSRectFill(NSMakeRect(x - 0.25 * u, ground, 0.5 * u, 2 * u)); [leaf setFill];
+    CGFloat c[][3] = {{0, 3.6, 1.9}, {-1.2, 2.8, 1.4}, {1.2, 2.8, 1.4}};
+    for (int k = 0; k < 3; k++) [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x + (c[k][0] - c[k][2]) * u, ground + (c[k][1] - c[k][2]) * u, 2 * c[k][2] * u, 2 * c[k][2] * u)] fill];
+}
 /* an original scene for each game, in points; store art replaces it when it can be had */
 static NSImage *th_scene(ThStyle st, CGFloat W, CGFloat H, int scale)
 {
@@ -110,6 +132,17 @@ static NSImage *th_scene(ThStyle st, CGFloat W, CGFloat H, int scale)
         [[[NSGradient alloc] initWithColorsAndLocations:th_rgb(0.05, 0.005, 0.01), 0.0, th_rgb(0.40, 0.03, 0.03), 0.55, th_rgb(0.96, 0.30, 0.04), 1.0, nil] drawInRect:NSMakeRect(0, 0, W, H) angle:-90];
         for (int k = 0; k < 7; k++) th_glow(W * (0.08 + 0.14 * k), H * (0.22 + 0.2 * th_hash(k, 5)), W * (0.14 + 0.1 * th_hash(k, 6)), th_rgba(1, 0.5 + 0.2 * th_hash(k, 7), 0.06, 0.55));
         th_ridge(W, H * 0.22, H * 0.34, 62, 13, th_rgb(0.12, 0.012, 0.012)); th_ridge(W, H * 0.06, H * 0.26, 38, 17, th_rgb(0.03, 0.005, 0.008)); th_embers(W, H, 300, 9, th_rgba(1, 0.68, 0.22, 0.9));
+    } else if (st == ThSuburb) {                              /* a street on a clear day */
+        [[[NSGradient alloc] initWithColorsAndLocations:th_rgb(0.05, 0.20, 0.55), 0.0, th_rgb(0.20, 0.48, 0.86), 0.5, th_rgb(0.72, 0.88, 0.98), 1.0, nil] drawInRect:NSMakeRect(0, H * 0.2, W, H * 0.8) angle:-90];
+        for (int k = 0; k < 6; k++) { CGFloat x = W * (0.06 + 0.18 * k + 0.05 * th_hash(k, 3)), y = H * (0.62 + 0.28 * th_hash(k, 8)), s = MIN(W, H) * (0.05 + 0.05 * th_hash(k, 9));
+            for (int q = -2; q <= 2; q++) th_glow(x + q * s * 0.8, y + (q ? 0 : s * 0.3), s * (1.5 - 0.3 * abs(q)), th_rgba(1, 1, 1, 0.55)); }
+        th_ridge(W, H * 0.24, H * 0.14, 260, 3, th_rgb(0.33, 0.62, 0.36)); th_ridge(W, H * 0.16, H * 0.12, 200, 9, th_rgb(0.24, 0.55, 0.24));
+        CGFloat u = MIN(W, H * 1.4) / 46, g = H * 0.17; [th_rgb(0.22, 0.56, 0.20) setFill]; NSRectFill(NSMakeRect(0, 0, W, g + u));
+        NSColor *walls[] = {th_rgb(0.95, 0.85, 0.62), th_rgb(0.80, 0.88, 0.95), th_rgb(0.93, 0.74, 0.66), th_rgb(0.86, 0.92, 0.78)}, *roofs[] = {th_rgb(0.66, 0.26, 0.20), th_rgb(0.26, 0.33, 0.50), th_rgb(0.38, 0.28, 0.24), th_rgb(0.24, 0.44, 0.40)};
+        CGFloat step = 15 * u; int n = (int)ceil(W / step) + 1; CGFloat x0 = (W - n * step) / 2;
+        for (int k = 0; k < n; k++) { th_tree(x0 + k * step + 0.9 * u, g + 0.4 * u, u, th_rgb(0.13, 0.42, 0.15)); th_house(x0 + k * step + 3.6 * u, g, u, walls[k % 4], roofs[k % 4], k & 1); }
+        [th_rgb(0.62, 0.64, 0.66) setFill]; NSRectFill(NSMakeRect(0, g - 3.2 * u, W, 1.2 * u)); [th_rgb(0.30, 0.32, 0.36) setFill]; NSRectFill(NSMakeRect(0, 0, W, g - 3.2 * u));
+        [th_rgb(0.92, 0.86, 0.52) setFill]; for (CGFloat x = u; x < W; x += 6 * u) NSRectFill(NSMakeRect(x, (g - 3.2 * u) / 2, 3 * u, 0.35 * u));
     } else {
         [[[NSGradient alloc] initWithColorsAndLocations:th_rgb(0.012, 0.03, 0.05), 0.0, th_rgb(0.03, 0.14, 0.17), 0.65, th_rgb(0.09, 0.34, 0.36), 1.0, nil] drawInRect:NSMakeRect(0, 0, W, H) angle:-90];
         th_glow(W * 0.72, H * 0.34, W * 0.44, th_rgba(0.2, 0.86, 0.82, 0.42));

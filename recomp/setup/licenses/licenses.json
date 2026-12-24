@@ -1,0 +1,11 @@
+{
+ "app": [
+  {"name": "This app", "what": "its launch window, setup and Windows runtime", "license": "MIT", "text": "../LICENSE"}
+ ],
+ "toolkit": [
+  {"name": "LLVM", "what": "Clang and LLD, which compile and link the game on your Mac", "license": "Apache 2.0 with LLVM exceptions", "text": "setup/licenses/LLVM.txt"},
+  {"name": "Python", "what": "runs the setup steps", "license": "PSF License 2", "text": "setup/licenses/Python.txt"},
+  {"name": "Python libraries", "what": "OpenSSL, SQLite, Expat, libffi, mpdecimal, bzip2, XZ Utils, HACL* and BLAKE2, built into Python", "license": "Apache 2.0, MIT, BSD, 0BSD, public domain", "text": "setup/licenses/Python libraries.txt"},
+  {"name": "Capstone", "what": "the disassembler that reads the game's code", "license": "BSD 3-clause", "text": "setup/licenses/Capstone.txt"}
+ ]
+}

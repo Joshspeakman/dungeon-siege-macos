@@ -17,7 +17,7 @@ REPO_NAME="$(basename "$ROOT")"; B="$HOME/ProjectBuilds/$REPO_NAME"; REL="$B/rel
 [ -e "$HERE/work" ] || { ln -s "$B/recomp/work" "$HERE/work"; C="$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir)"; grep -qxF recomp/work "$C/info/exclude" || echo recomp/work >> "$C/info/exclude"; }
 if [ -L "$HERE/.venv" ] && [ ! -e "$HERE/.venv" ]; then rm -f "${HERE:?}/.venv"; fi   # a link left dangling by a moved build folder
 [ -x "$HERE/.venv/bin/python" ] || { python3 -m venv "$HERE/.venv"; "$HERE/.venv/bin/pip" install -q capstone==5.0.7 unicorn==2.1.4; }
-TK="$HOME/ProjectBuilds/_toolkit/toolkit.tar.xz"; [ -f "$TK" ] || "$S/make_toolkit.sh" "$TK"
+TK="$HOME/ProjectBuilds/_toolkit/toolkit-2.tar.xz"; [ -f "$TK" ] || "$S/make_toolkit.sh" "$TK"
 export HERE; if [ -n "$(j deps)" ]; then DEPS="$(cd "$HERE" && bash "$(j deps)" | tail -1)"; export DEPS; fi   # libraries built for this release's macOS (Homeworld: SDL, glslang): $DEPS
 if [ -z "${SKIP_FULL_BUILD:-}" ]; then echo "== full build (for the runtime's objects and to prove this tree builds)"; (cd "$HERE"; GAME="$GAME" bash -c "$(j build)" 2>&1 | tail -2); fi
 OUT="$HERE/$OUTREL"; O="$OUT/obj/easy"; rm -rf "${O:?}"; mkdir -p "$O" "$OUT/obj/host"; export OUT
@@ -51,25 +51,27 @@ clang -dynamiclib -arch arm64 -install_name @rpath/libgame.dylib -o "$O/libgame.
 FW=(); for f in $(j frameworks); do FW+=(-framework "$f"); done
 if [ -n "${SUITE_APP:-}" ]; then A="$SUITE_APP"; else A="$REL/$NAME.app"; rm -rf "${A:?}"; fi; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources/setup"
 clang -o "$A/Contents/MacOS/$BIN" -filelist "$O/objs.txt" -Wl,-weak_library,"$O/libgame.dylib" -Wl,-export_dynamic -Wl,-rpath,@executable_path/../Frameworks "${FW[@]}" -lz $(j link_flags)
+strip -S "$A/Contents/MacOS/$BIN"   # the debug records name every source file by its full path on this Mac
 for f in $(j app_files "shaders.metal dsr_snapshot.bin"); do cp "$OUT/app/$f" "$A/Contents/MacOS/"; done   # what the app reads beside its executable
 for g in $(j dylibs); do mkdir -p "$A/Contents/Frameworks"; cp -a "$DEPS"/lib/$g "$A/Contents/Frameworks/"; done   # the libraries it links from $DEPS (@rpath)
 [ -n "${SUITE_APP:-}" ] || { sed -e "s|@REPO@|$(j release_repo)|; s|@ASSET@|$SLUG.zip|" "$S/update.sh" > "$A/Contents/MacOS/update"; chmod +x "$A/Contents/MacOS/update"; }
 echo "== setup files"
 R="$A/Contents/Resources/setup"; mkdir -p "$R/tools" "$R/runtime" "$R/lists"
-cp "$S/setup.py" "$S/game_tls.c" "$R/"; cp -R "$S/include" "$R/include"; cp "$HERE"/tools/*.py "$R/tools/"; cp "$HERE"/runtime/rt*.h "$R/runtime/"; cp "$TK" "$R/toolkit.tar.xz"
+cp "$S/setup.py" "$S/game_tls.c" "$R/"; cp -R "$S/include" "$R/include"; python3 "$S/ship_tools.py" "$HERE" "$GJ" "$R/tools"; cp "$HERE"/runtime/rt*.h "$R/runtime/"; cp "$TK" "$R/toolkit.tar.xz"
 RH=(); for f in $(j runtime_headers); do RH+=("$HERE/$f"); cp "$HERE/$f" "$R/runtime/"; done   # more headers the game's generated code includes (Homeworld: macho_tab.h)
 H="$(j art_helper)"; if [ -n "$H" ]; then mkdir -p "$R/bin"; clang -O2 -fobjc-arc -framework AppKit -framework CoreImage "$HERE/tools/$H" -o "$R/bin/$(basename "$H" .m)"; fi   # an art step's compiled half (the player's Mac has no SDK)
-CODE="$(cat "$HERE"/tools/*.py "$HERE"/runtime/rt*.h ${RH[@]+"${RH[@]}"} "$S"/include/* "$S/game_tls.c" | shasum -a 256 | cut -d' ' -f1)"
+CODE="$(cat "$R"/tools/*.py "$HERE"/runtime/rt*.h ${RH[@]+"${RH[@]}"} "$S"/include/* "$S/game_tls.c" | shasum -a 256 | cut -d' ' -f1)"
 CFG="$R/game.json"; [ -z "${SUITE_APP:-}" ] || CFG="$R/$BIN.json"   # a suite: one per game binary (setup_ui.m game_config)
 python3 - "$GJ" "$CFG" "$CODE" "$TAG" <<'PY'
 import json, sys
 c = json.load(open(sys.argv[1])); c["code"] = sys.argv[3]; c["release"] = sys.argv[4]
 for k in ("build", "out", "rt_cflags", "rt_opt", "host_cflags", "frameworks", "link_flags", "binary", "icon_label", "local_network", "release_repo", "bundle_id",
-          "deps", "dylibs", "rt_includes", "host_includes", "host_main", "skip_objects", "game_objects", "runtime_headers", "extra_obj_dirs", "app_files"): c.pop(k, None)
+          "deps", "dylibs", "rt_includes", "host_includes", "host_main", "licenses", "third_party_unused", "own_media", "skip_objects", "game_objects", "runtime_headers", "extra_obj_dirs", "app_files"): c.pop(k, None)
 import os
 if os.environ.get("TEST_EXTRA_EXE_SHA"): c["exe_sha256"][os.environ["TEST_EXTRA_EXE_SHA"]] = "test copy"   # a test build only: a release never sets this
 json.dump(c, open(sys.argv[2], "w"), indent=1)
 PY
+python3 "$S/licenses.py" install "$A" "$GJ"
 echo "== address lists"
 LT="$(mktemp -d)"; "$HERE/.venv/bin/python" "$S/setup.py" --game "$GAME" --root "$LT" --setup "$R" --tools "$LT" --config "$CFG" --make-lists "$R/lists" | tail -1 >/dev/null; rm -rf "${LT:?}"
 ls "$R/lists" | wc -l | awk '{print "lists:", $1}'

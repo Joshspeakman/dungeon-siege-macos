@@ -10,3 +10,5 @@
    Mac, and starts it. This takes a few minutes, and only happens once.
 
 The app doesn't include the game. You need your own copy. Your files aren't changed.
+
+The software inside the app and its licenses: @NAME@ menu > Licenses...
