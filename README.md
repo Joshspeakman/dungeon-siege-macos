@@ -48,7 +48,8 @@ The step-by-step guide is **[docs/INSTALL.md](docs/INSTALL.md)**. The sections b
 
 ## Requirements
 
-- A Mac with **Apple Silicon** (M1 or later). The installer stops on an Intel Mac. The app needs **macOS 13** or newer.
+- A Mac with **Apple Silicon** (M1 or later). The installer stops on an Intel Mac. The downloaded app needs **macOS 14** or
+  newer.
 - About 5 GB free for the downloaded app's copy of the game and the built game code (from the same disk the copy is an
   APFS clone, which takes almost no space).
 - Only to build from source: the **Xcode Command Line Tools**: `xcode-select --install` (installs `clang`, `git` and `python3`). The full Xcode
@@ -371,4 +372,5 @@ This project contains no game code, data or assets. The game's executable is rec
 legally obtained copy, and the app reads the game's data and art from that copy at run time; nothing derived from the
 game is stored in this repository. It does not remove copy protection. Dungeon Siege is a trademark of its respective
 owners; this project is not affiliated with them. The project's own code is MIT-licensed ([LICENSE](LICENSE)); credits
-are in [NOTICE.md](NOTICE.md).
+are in [NOTICE.md](NOTICE.md). The downloaded app carries the license of everything in it: Dungeon Siege menu >
+**Licenses...** opens the folder.
