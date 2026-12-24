@@ -322,6 +322,23 @@ IMPL(kernel32, Sleep)
 }
 
 /* ---- synchronisation objects ---- */
+/* A wait on several objects (WaitForMultipleObjects) sleeps until something is signalled: every signal bumps this
+ * generation and wakes such waits, which then look at their objects again. (They looked every millisecond before: up to a
+ * millisecond late on each wake, and a thousand wake-ups a second for each thread that waits.) */
+static pthread_mutex_t any_m = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t any_cv = PTHREAD_COND_INITIALIZER;
+static unsigned any_gen;
+void w32_wake_any(void) { pthread_mutex_lock(&any_m); any_gen++; pthread_cond_broadcast(&any_cv); pthread_mutex_unlock(&any_m); }
+static unsigned any_now(void) { pthread_mutex_lock(&any_m); unsigned g = any_gen; pthread_mutex_unlock(&any_m); return g; }
+/* until something is signalled after generation `gen`; at most `ms` and at most 5 ms: a signal from a path that doesn't
+ * call w32_wake_any is still seen */
+static void any_sleep(unsigned gen, uint32_t ms)
+{
+    struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += (long)(ms < 5 ? ms : 5) * 1000000;
+    if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
+    pthread_mutex_lock(&any_m);
+    while (any_gen == gen && !pthread_cond_timedwait(&any_cv, &any_m, &dl)) {}
+    pthread_mutex_unlock(&any_m);
+}
 static Sync *sync_new(int manual, int signaled)
 {
     Sync *s = calloc(1, sizeof *s); pthread_mutex_init(&s->m, 0); pthread_cond_init(&s->cv, 0);
@@ -370,7 +387,7 @@ IMPL(kernel32, SetEvent)
 {
     Sync *s = sync_locked(ARG(0), H_EVENT); if (!s) RET(0, 1);
     s->signaled = 1; pthread_cond_broadcast(&s->cv); pthread_mutex_unlock(&s->m);
-    RET(1, 1);
+    w32_wake_any(); RET(1, 1);
 }
 IMPL(kernel32, ResetEvent)
 {
@@ -382,8 +399,8 @@ IMPL(kernel32, ReleaseMutex)
 {
     Sync *s = sync_locked(ARG(0), H_MUTEX); if (!s) RET(0, 1);
     int ok = s->owner == w32_tid(c) && s->count > 0;
-    if (ok && --s->count == 0) { s->owner = 0; pthread_cond_broadcast(&s->cv); }
-    pthread_mutex_unlock(&s->m);
+    int freed = ok && --s->count == 0; if (freed) { s->owner = 0; pthread_cond_broadcast(&s->cv); }
+    pthread_mutex_unlock(&s->m); if (freed) w32_wake_any();
     RET(ok, 1);
 }
 /* 0 = acquired, 0x102 = timeout. Thread handles are signalled when the thread ends (threads.c). */
@@ -433,7 +450,7 @@ static int wait_all(Ctx *c, uint32_t hs, uint32_t n, uint32_t ms)
     Sync *obj[64]; int type[64]; uint32_t tid = w32_tid(c);
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
     for (;;) {
-        int ready = 1;
+        int ready = 1; unsigned gen = any_now(); uint32_t left = ms;   /* the generation before looking: no signal is missed */
         pthread_mutex_lock(&hlock);
         for (uint32_t k = 0; k < n; k++) {
             HObj *o = h_get(rt_r32(G_MEM, hs + 4 * k), 0);
@@ -459,9 +476,11 @@ static int wait_all(Ctx *c, uint32_t hs, uint32_t n, uint32_t ms)
         if (w32_deterministic) rt_unhandled(c, rt_r32(G_MEM, c->esp), "wait would block on another thread (harness)");
         if (ms != 0xffffffffu) {
             struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
-            if ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000 >= (long)ms) return 0x102;
+            long gone = (t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000;
+            if (gone >= (long)ms) return 0x102;
+            left = ms - (uint32_t)gone;
         }
-        usleep(1000);
+        any_sleep(gen, left);
     }
 }
 IMPL(kernel32, WaitForMultipleObjects)
@@ -483,14 +502,17 @@ IMPL(kernel32, WaitForMultipleObjects)
     }
     pthread_mutex_unlock(&hlock);
     struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0);
-    for (;;) {                                   /* any: poll (rarely used by this game) */
+    for (;;) {                                   /* any: look at each, then sleep until something is signalled */
+        unsigned gen = any_now(); uint32_t left = ms;
         for (uint32_t k = 0; k < n; k++) if (w32_wait_one(c, rt_r32(G_MEM, hs + 4 * k), 0) == 0) RET(k, 4);
         if (ms == 0) RET(0x102, 4);
-        usleep(1000);
         if (ms != 0xffffffffu) {
             struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
-            if ((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000 >= (long)ms) RET(0x102, 4);
+            long gone = (t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000;
+            if (gone >= (long)ms) RET(0x102, 4);
+            left = ms - (uint32_t)gone;
         }
+        any_sleep(gen, left);
     }
 }
 IMPL(kernel32, CloseHandle) { RET(h_close(ARG(0)) || ARG(0) == 0xffffffffu || ARG(0) == 0xfffffffeu, 1); }
@@ -658,7 +680,7 @@ void w32_thread_finish(uint32_t teb, uint32_t code)
     if (t) {
         pthread_mutex_lock(&t->s.m);
         t->exit_code = code; t->s.signaled = 1; pthread_cond_broadcast(&t->s.cv);
-        pthread_mutex_unlock(&t->s.m);
+        pthread_mutex_unlock(&t->s.m); w32_wake_any();
         w32_thread_release(t);
     }
 }
@@ -682,5 +704,5 @@ int w32_event_set(uint32_t h)
 {
     Sync *s = sync_locked(h, H_EVENT); if (!s) return 0;
     s->signaled = 1; pthread_cond_broadcast(&s->cv); pthread_mutex_unlock(&s->m);
-    return 1;
+    w32_wake_any(); return 1;
 }
