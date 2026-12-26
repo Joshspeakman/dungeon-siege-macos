@@ -72,6 +72,12 @@ int  w32_mb_to_wide(uint32_t cp, const uint8_t *s, int n, uint16_t *out, int cap
 int  w32_wide_to_mb(uint32_t cp, const uint16_t *s, int n, uint8_t *out, int cap);
 int  w32_host_path(const char *win, char *out, size_t cap, int for_create);  /* Windows path -> host path */
 
+/* the player's translated Language.dll (langdll.c) */
+uint32_t w32_lang_library(const char *name, uint32_t flags);   /* LoadLibrary: module handle, or 0 (not it, missing, English) */
+uint32_t w32_lang_module(uint32_t handle);                     /* handle -> image base, or 0 */
+uint32_t w32_lang_module_at(uint32_t addr);                    /* the base of the image holding addr, or 0 */
+uint32_t w32_game_lang(void);                                  /* LANGID of the game's text: 0x409 without one */
+
 /* guest callbacks from inside an import (window procedures, enumerators, thread starts) */
 uint32_t w32_callback(Ctx *c, uint32_t fn, int nargs, const uint32_t *args);   /* stdcall; returns eax */
 extern void (*w32_callback_hook)(Ctx *c, uint32_t fn);   /* harness: run the guest function elsewhere */

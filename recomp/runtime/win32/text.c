@@ -1,4 +1,5 @@
-/* Code pages (1252 and UTF-8), character classification, case mapping and locale data (English, US). */
+/* Code pages (1252 and UTF-8), character classification, case mapping and locale data (English, US). The user's language
+ * is English too, unless the game has a translated Language.dll (langdll.c); number and date formats stay English. */
 #include "w32.h"
 
 static const uint16_t cp1252_hi[32] = {
@@ -194,9 +195,9 @@ IMPL(kernel32, GetCPInfo)
 IMPL(kernel32, IsValidCodePage) { uint32_t cp = ARG(0); RET(cp == 1252 || cp == 437 || cp == 65001 || cp == 850, 1); }
 IMPL(kernel32, IsDBCSLeadByte) { RET(0, 1); }
 IMPL(kernel32, IsDBCSLeadByteEx) { RET(0, 2); }
-IMPL(kernel32, GetUserDefaultLCID) { RET(0x409, 0); }
-IMPL(kernel32, GetUserDefaultLangID) { RET(0x409, 0); }
-IMPL(kernel32, IsValidLocale) { RET(ARG(0) == 0x409 || ARG(0) == 0x400 || ARG(0) == 0x800, 2); }
+IMPL(kernel32, GetUserDefaultLCID) { RET(w32_game_lang(), 0); }
+IMPL(kernel32, GetUserDefaultLangID) { RET(w32_game_lang(), 0); }
+IMPL(kernel32, IsValidLocale) { RET(ARG(0) == 0x409 || ARG(0) == 0x400 || ARG(0) == 0x800 || ARG(0) == w32_game_lang(), 2); }
 IMPL(kernel32, EnumSystemLocalesA)
 {
     uint32_t proc = ARG(0), s = PARAMS_ADDR + 0xf000;

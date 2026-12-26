@@ -40,12 +40,39 @@ static uint32_t find_resource(uint32_t base, uint32_t type, uint32_t name, uint3
     if (!l) l = dir_find(root, d, 0xffffffffu);
     return l && !(l & 0x80000000u) ? root + l : 0;
 }
-static uint32_t base_of(uint32_t h) { return (!h || h == w32_image_base) ? w32_image_base : 0; }
-IMPL(kernel32, FindResourceA) { uint32_t b = base_of(ARG(0)); RET(b ? find_resource(b, ARG(2), ARG(1), 0x409) : 0, 3); }
-IMPL(kernel32, FindResourceExA) { uint32_t b = base_of(ARG(0)); RET(b ? find_resource(b, ARG(1), ARG(2), ARG(3) & 0xffff) : 0, 4); }
-IMPL(kernel32, LoadResource) { uint32_t r = ARG(1); RET(r ? w32_image_base + rt_r32(G_MEM, r) : 0, 2); }
+/* a module handle's image: the game's own, or the player's translated Language.dll (langdll.c) */
+static uint32_t base_of(uint32_t h) { return (!h || h == w32_image_base) ? w32_image_base : w32_lang_module(h); }
+static uint32_t own_lang(uint32_t base) { return base == w32_image_base ? 0x409 : w32_game_lang(); }
+IMPL(kernel32, FindResourceA) { uint32_t b = base_of(ARG(0)); RET(b ? find_resource(b, ARG(2), ARG(1), own_lang(b)) : 0, 3); }
+IMPL(kernel32, FindResourceExA)
+{
+    uint32_t b = base_of(ARG(0)), lang = ARG(3) & 0xffff;
+    if (b && b != w32_image_base && !(lang & 0x3ff)) lang = own_lang(b);      /* "the user's language" */
+    RET(b ? find_resource(b, ARG(1), ARG(2), lang) : 0, 4);
+}
+IMPL(kernel32, LoadResource)                           /* (the entry's address says whose it is: the handle may be 0) */
+{
+    uint32_t r = ARG(1), b = r ? w32_lang_module_at(r) : 0;
+    RET(r ? (b ? b : w32_image_base) + rt_r32(G_MEM, r) : 0, 2);
+}
 IMPL(kernel32, LockResource) { RET(ARG(0), 1); }
 IMPL(kernel32, SizeofResource) { uint32_t r = ARG(1); RET(r ? rt_r32(G_MEM, r + 4) : 0, 2); }
+/* string tables: blocks of 16 counted UTF-16 strings, block id = string id / 16 + 1 */
+IMPL(user32, LoadStringA)
+{
+    uint32_t b = base_of(ARG(0)), id = ARG(1) & 0xffff, buf = ARG(2); int cap = (int)ARG(3);
+    uint32_t r = b ? find_resource(b, 6, id / 16 + 1, own_lang(b)) : 0;
+    if (!buf || cap <= 0) RET(0, 4);
+    rt_w8(G_MEM, buf, 0);
+    if (!r) { w32_set_last_error(c, 1814); RET(0, 4); }    /* ERROR_RESOURCE_NAME_NOT_FOUND */
+    uint32_t p = b + rt_r32(G_MEM, r), end = p + rt_r32(G_MEM, r + 4);
+    for (uint32_t k = id % 16; k && p + 2 <= end; k--) p += 2 + 2u * rt_r16(G_MEM, p);
+    int n = p + 2 <= end ? rt_r16(G_MEM, p) : 0;
+    if (p + 2 + 2u * (uint32_t)n > end) n = 0;
+    if (n > cap - 1) n = cap - 1;                       /* 1252: one byte a character */
+    if (n) w32_wide_to_mb(1252, GW(p + 2), n, (uint8_t *)GP(buf), n);
+    rt_w8(G_MEM, buf + (uint32_t)n, 0); RET(n, 4);
+}
 static int enum_dir(Ctx *c, uint32_t root, uint32_t dir, uint32_t fn, const uint32_t *pre, int npre, uint32_t lp, int want_lang)
 {
     uint16_t nn = (uint16_t)rt_r16(G_MEM, dir + 12), ni = (uint16_t)rt_r16(G_MEM, dir + 14);

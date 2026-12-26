@@ -57,6 +57,11 @@ menu art (stone wall, leather plaque, wooden buttons), read at launch from the p
 Copperplate, the game's UI typeface. `DS_NO_LAUNCHER=1` skips it (saved settings still apply); test mode never shows it;
 `DS_LAUNCHER_SHOT=<png>` renders it to an image.
 
+Translated text (`runtime/win32/langdll.c`): the non-English editions keep their text in `Language.dll` in the game
+folder, which the game opens for its resources only. It is mapped as data (nothing in it runs), and the Windows language
+the game sees follows it. An English one, or one in a language outside code page 1252 (Russian, Polish), is left
+unopened and the game uses its own English text. `DS_LANGUAGE_DLL=0` never opens it, `DS_LANGUAGE_DLL=1` opens any.
+
 View distance (`runtime/win32/hooks.c`, `DS_DRAW_DISTANCE=<percent>`): the native build's own SeeFar. A hook in the
 mood loader (x86 0x59000f; hooks are listed in `tools/lift.py` HOOKS and do nothing at default settings) scales every
 area's fog distances and gives it a world frustum of the game's default 45 x 60 m times the setting. 150% matches the
