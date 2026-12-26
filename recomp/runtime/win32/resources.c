@@ -57,6 +57,11 @@ IMPL(kernel32, LoadResource)                           /* (the entry's address s
 }
 IMPL(kernel32, LockResource) { RET(ARG(0), 1); }
 IMPL(kernel32, SizeofResource) { uint32_t r = ARG(1); RET(r ? rt_r32(G_MEM, r + 4) : 0, 2); }
+/* n UTF-16 characters at guest address p to code page 1252, one byte each (a damaged file can have them at an odd address) */
+static void narrow(uint32_t p, int n, uint32_t to)
+{
+    for (int k = 0; k < n; k++) { uint16_t ch = (uint16_t)rt_r16(G_MEM, p + 2u * (uint32_t)k); uint8_t b = '?'; w32_wide_to_mb(1252, &ch, 1, &b, 1); rt_w8(G_MEM, to + (uint32_t)k, b); }
+}
 /* string tables: blocks of 16 counted UTF-16 strings, block id = string id / 16 + 1 */
 IMPL(user32, LoadStringA)
 {
@@ -70,9 +75,11 @@ IMPL(user32, LoadStringA)
     int n = p + 2 <= end ? rt_r16(G_MEM, p) : 0;
     if (p + 2 + 2u * (uint32_t)n > end) n = 0;
     if (n > cap - 1) n = cap - 1;                       /* 1252: one byte a character */
-    if (n) w32_wide_to_mb(1252, GW(p + 2), n, (uint8_t *)GP(buf), n);
+    narrow(p + 2, n, buf);
     rt_w8(G_MEM, buf + (uint32_t)n, 0); RET(n, 4);
 }
+/* 0 (and ERROR_RESOURCE_ENUM_USER_STOP) when a callback returned FALSE, as on Windows: the game nests these three and
+ * finds Language.dll's language by stopping them all at the first resource */
 static int enum_dir(Ctx *c, uint32_t root, uint32_t dir, uint32_t fn, const uint32_t *pre, int npre, uint32_t lp, int want_lang)
 {
     uint16_t nn = (uint16_t)rt_r16(G_MEM, dir + 12), ni = (uint16_t)rt_r16(G_MEM, dir + 14);
@@ -80,33 +87,33 @@ static int enum_dir(Ctx *c, uint32_t root, uint32_t dir, uint32_t fn, const uint
         uint32_t nm = rt_r32(G_MEM, dir + 16 + 8 * k), arg, buf = 0;
         if (nm & 0x80000000u) {
             uint32_t p = root + (nm & 0x7fffffffu); uint16_t n = (uint16_t)rt_r16(G_MEM, p);
-            buf = heap_alloc(w32_process_heap, 8, n + 1u); w32_wide_to_mb(1252, GW(p + 2), n, (uint8_t *)GP(buf), n); arg = buf;
+            buf = heap_alloc(w32_process_heap, 8, n + 1u); narrow(p + 2, n, buf); arg = buf;
         } else arg = want_lang ? (nm & 0xffff) : nm;
         uint32_t a[5]; int na = 0; for (int j = 0; j < npre; j++) a[na++] = pre[j];
         a[na++] = arg; a[na++] = lp;
         uint32_t r = w32_callback(c, fn, na, a);
         if (buf) heap_free(w32_process_heap, buf);
-        if (!r) return 0;
+        if (!r) { w32_set_last_error(c, 15106); return 0; }
     }
     return 1;
 }
 IMPL(kernel32, EnumResourceTypesA)
 {
     uint32_t b = base_of(ARG(0)), root = b ? rsrc_root(b) : 0; if (!root) RET(0, 3);
-    uint32_t pre[1] = {ARG(0) ? ARG(0) : b}; enum_dir(c, root, root, ARG(1), pre, 1, ARG(2), 0); RET(1, 3);
+    uint32_t pre[1] = {ARG(0) ? ARG(0) : b}; int r = enum_dir(c, root, root, ARG(1), pre, 1, ARG(2), 0); RET(r, 3);
 }
 IMPL(kernel32, EnumResourceNamesA)
 {
     uint32_t b = base_of(ARG(0)), root = b ? rsrc_root(b) : 0; if (!root) RET(0, 4);
     uint32_t e = dir_find(root, root, ARG(1)); if (!e || !(e & 0x80000000u)) { w32_set_last_error(c, 1813); RET(0, 4); }
-    uint32_t pre[2] = {ARG(0) ? ARG(0) : b, ARG(1)}; enum_dir(c, root, root + (e & 0x7fffffffu), ARG(2), pre, 2, ARG(3), 0); RET(1, 4);
+    uint32_t pre[2] = {ARG(0) ? ARG(0) : b, ARG(1)}; int r = enum_dir(c, root, root + (e & 0x7fffffffu), ARG(2), pre, 2, ARG(3), 0); RET(r, 4);
 }
 IMPL(kernel32, EnumResourceLanguagesA)
 {
     uint32_t b = base_of(ARG(0)), root = b ? rsrc_root(b) : 0; if (!root) RET(0, 5);
     uint32_t e = dir_find(root, root, ARG(1)); if (!e || !(e & 0x80000000u)) RET(0, 5);
     e = dir_find(root, root + (e & 0x7fffffffu), ARG(2)); if (!e || !(e & 0x80000000u)) RET(0, 5);
-    uint32_t pre[3] = {ARG(0) ? ARG(0) : b, ARG(1), ARG(2)}; enum_dir(c, root, root + (e & 0x7fffffffu), ARG(3), pre, 3, ARG(4), 1); RET(1, 5);
+    uint32_t pre[3] = {ARG(0) ? ARG(0) : b, ARG(1), ARG(2)}; int r = enum_dir(c, root, root + (e & 0x7fffffffu), ARG(3), pre, 3, ARG(4), 1); RET(r, 5);
 }
 
 /* ---- VERSION.dll: version resources of the game's own executable (other files: none) ---- */

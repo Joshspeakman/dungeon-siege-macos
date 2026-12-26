@@ -1,6 +1,7 @@
 /* The translated Language.dll (runtime/win32/langdll.c), on resource-only DLLs made here:
  * - French: opened under both names the game uses, its strings, custom resources and languages read, the user's language
  *   follows it, and the executable's own resources still come from the executable;
+ * - its language is found the way the game finds it: by enumerating types, names and languages and stopping at the first;
  * - none, an English or Russian (not code page 1252) one, DS_LANGUAGE_DLL=0, and cut-off or damaged files: LoadLibrary
  *   fails and the language is English, as before.
  * An argument is a real DLL to open as well (strings 100 and 117 "Quitter la partie", "Epee a deux mains" with accents).
@@ -11,6 +12,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+__thread uint32_t rt_host_rc;                       /* (rt.c's: the arm64 callback code refers to it) */
 /* the game's generated tables: no recompiled DLLs, no imports */
 const struct rt_image { const char *name; uint32_t base, imp_first, imp_count; } rt_images[1] = {{"DungeonSiege.exe", 0, 0, 0}}; const unsigned rt_images_n = 1;
 const struct rt_imp { uint32_t iat; const char *name; } rt_imptab[1] = {{0, 0}}; const unsigned rt_imptab_n = 0;
@@ -42,6 +44,7 @@ static uint32_t data(uint32_t p, uint32_t n) { at = (at + 3) & ~3u; uint32_t e =
 static uint32_t leaf(uint32_t lang, uint32_t entry) { at = (at + 3) & ~3u; uint32_t d = dir(0, 1); ent(d, 0, lang, entry - RS); return d; }
 static uint32_t block(int slot, const char *s) { uint32_t p = at; for (int k = 0; k < 16; k++) str16(k == slot ? s : ""); uint32_t n = at - p; return data(p, n); }
 #define SUB(d) (((d) - RS) | 0x80000000u)
+static uint32_t wstr_lang = ~0u;                    /* the first resource's language, when it is not the others' */
 static void make(uint32_t lang)
 {
     memset(pe, 0, sizeof pe); at = RS;
@@ -53,7 +56,7 @@ static void make(uint32_t lang)
     ent(root, 0, SUB(str16("WSTR")), SUB(named)); ent(root, 1, 6, SUB(strs)); ent(root, 2, 16, SUB(vers)); at = (at + 3) & ~3u;
     uint32_t a = block(4, "Quitter la partie"), b = block(5, "\xc9p\xe9" "e \xe0 deux mains"), raw = at; memcpy(pe + raw, "bonjour", 7); at += 8;
     uint32_t v = data(raw, 7), w = data(raw, 7);
-    ent(strs, 0, 7, SUB(leaf(lang, a))); ent(strs, 1, 8, SUB(leaf(lang, b))); ent(named, 0, 1, SUB(leaf(lang, w))); ent(vers, 0, 1, SUB(leaf(0x409, v)));
+    ent(strs, 0, 7, SUB(leaf(lang, a))); ent(strs, 1, 8, SUB(leaf(lang, b))); ent(named, 0, 1, SUB(leaf(wstr_lang == ~0u ? lang : wstr_lang, w))); ent(vers, 0, 1, SUB(leaf(0x409, v)));
     assert(at < sizeof pe);
 }
 static void save(const char *name, size_t n) { snprintf(file, sizeof file, "%s/%s", w32_game_dir, name); FILE *f = fopen(file, "wb"); assert(f && fwrite(pe, 1, n, f) == n && !fclose(f)); }
@@ -62,6 +65,24 @@ static void save(const char *name, size_t n) { snprintf(file, sizeof file, "%s/%
 static uint32_t seen[8], nseen, seen_mod;
 static void on_enum(Ctx *c, uint32_t fn) { seen_mod = rt_r32(G_MEM, c->esp + 4); if (nseen < 8) seen[nseen++] = rt_r32(G_MEM, c->esp + 4 * (fn - 0x100)); c->eax = 1; }
 
+/* the game's own three callbacks (0x421e34, 0x421e4e, 0x421e6c): each returns what the enumeration inside it returned, and
+ * the innermost keeps the language and returns FALSE, which has to end all three */
+static uint32_t first_lang;
+static void on_first(Ctx *c, uint32_t fn)
+{
+    uint32_t at = c->esp, a[4]; for (int k = 0; k < 4; k++) a[k] = rt_r32(G_MEM, at + 4 + 4 * (uint32_t)k);
+    uint32_t keep = stack; stack -= 0x400;                      /* (nested calls: each its own arguments) */
+    if (fn == 0x200) CALL(c, kernel32_EnumResourceNamesA, a[0], a[1], 0x201, a[2]);
+    else if (fn == 0x201) CALL(c, kernel32_EnumResourceLanguagesA, a[0], a[1], a[2], 0x202, a[3]);
+    else { first_lang = a[3] & 0xffff; c->eax = 0; }
+    stack = keep; c->esp = at;
+}
+static uint32_t game_lang(Ctx *c, uint32_t h)
+{
+    first_lang = 0; w32_callback_hook = on_first;
+    assert(!CALL(c, kernel32_EnumResourceTypesA, h, 0x200, 0)); w32_callback_hook = 0;
+    return first_lang;
+}
 static const char *text(Ctx *c, uint32_t h, uint32_t id) { CALL(c, user32_LoadStringA, h, id, buf_at, 64); return (char *)G_MEM + buf_at; }
 static void translated(Ctx *c, uint32_t lang)
 {
@@ -79,6 +100,7 @@ static void translated(Ctx *c, uint32_t lang)
     nseen = 0; assert(CALL(c, kernel32_EnumResourceNamesA, h, 6, 0x103, 0) && nseen == 2 && seen[0] == 7 && seen[1] == 8 && seen_mod == h);
     nseen = 0; assert(CALL(c, kernel32_EnumResourceLanguagesA, h, 6, 7, 0x104, 0) && nseen == 1 && seen[0] == lang);
     w32_callback_hook = 0;
+    assert(game_lang(c, h) == lang);                         /* (the version information, last, is marked English) */
     assert(!CALL(c, kernel32_GetProcAddress, h, gstr("Anything")));
     assert(!strcmp(text(c, 0, 100), "own text") && !strcmp(text(c, w32_image_base, 100), "own text"));      /* the executable's */
     r = CALL(c, kernel32_FindResourceA, 0, 7, 6); assert(r - w32_image_base < 0x3000 && CALL(c, kernel32_LoadResource, 0, r) - w32_image_base < 0x3000);
@@ -100,6 +122,8 @@ static void one(Ctx *c, const char *what, void (*check)(Ctx *), const char *opt)
     if (st) { printf("language dll: %s FAILED\n", what); exit(1); }
 }
 static void french(Ctx *c) { translated(c, 0x40c); }
+static void spanish_first(Ctx *c) { assert(user_lang(c) == 0x40a); assert(game_lang(c, CALL(c, kernel32_LoadLibraryExA, gstr("LANGUAGE.DLL"), 0, 2)) == 0x40a); }
+static void neutral_first(Ctx *c) { assert(user_lang(c) == 0x40c); assert(game_lang(c, CALL(c, kernel32_LoadLibraryExA, gstr("LANGUAGE.DLL"), 0, 2)) == 0); }   /* (the game then asks for the user's) */
 static void forced(Ctx *c) { translated(c, 0x409); }
 static void survives(Ctx *c) { user_lang(c); uint32_t h = CALL(c, kernel32_LoadLibraryExA, gstr("LANGUAGE.DLL"), 0, 2); for (uint32_t k = 0; h && k < 200; k++) text(c, h, k); }
 static void real(Ctx *c)
@@ -122,6 +146,9 @@ int main(int argc, char **argv)
     one(&c, "no file", english, 0);
     make(0x409); save("Language.dll", sizeof pe); one(&c, "an English file", english, 0); one(&c, "an English file, forced", forced, "1");
     make(0x40c); save("Language.dll", sizeof pe); one(&c, "a French file", french, 0); one(&c, "a French file, turned off", english, "0");
+    wstr_lang = 0x40a; make(0x40c); save("Language.dll", sizeof pe); one(&c, "a French file whose first resource is Spanish", spanish_first, 0);
+    wstr_lang = 0x409; make(0x40c); save("Language.dll", sizeof pe); one(&c, "a French file whose first resource is English", english, 0);
+    wstr_lang = 0; make(0x40c); save("Language.dll", sizeof pe); one(&c, "a French file whose first resource is neutral", neutral_first, 0); wstr_lang = ~0u;
     make(0x419); save("Language.dll", sizeof pe); one(&c, "a Russian file", english, 0);
     for (size_t n = 0; n < sizeof pe; n += 509) { save("Language.dll", n); one(&c, "a cut-off file", english, 0); }
     srand(1);                                                                   /* damaged: refused or harmless, never a crash */

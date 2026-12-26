@@ -2,7 +2,12 @@
  * (LoadLibraryEx "LANGUAGE.DLL", then "..\LANGUAGE.DLL"). Without it the game uses the English text in its own executable.
  *
  * It is player's data, not code: it is mapped into guest memory for the resource functions (resources.c) and nothing in
- * it runs. The user's language (GetUserDefaultLangID) follows it, as on a Windows of that language.
+ * it runs.
+ *
+ * Its language is the game's own rule (0x421c5c): the first language of the first resource, in the file's order, whatever
+ * Windows' language is; only when that is neutral (0) the user's (GetUserDefaultLangID). The game takes the strings in
+ * exactly that language from it, and the [t:0x040c,n:text] and [t:0x040c,n:ui] blocks of that number from the language
+ * folder of its archives (language.dsres; 0x421f8a). The user's language follows it here, as on a Windows of that language.
  *
  * An English Language.dll is left unopened, so English games run as they did before this file existed. So is one in a
  * language outside code page 1252 (Russian, Polish, ...): text is drawn in 1252 (text.c, gdi32.c), which would garble it.
@@ -48,13 +53,14 @@ out:
 
 /* ---- its resources: every directory, name and entry checked (resources.c walks them unchecked), languages counted ---- */
 typedef struct Langs { uint32_t id[32], n[32]; int count; } Langs;
+#define NONE 0xffffffffu
 static void count_lang(Langs *t, uint32_t id)
 {
     int k = 0; while (k < t->count && t->id[k] != id) k++;
     if (k == t->count) { if (k == 32) return; t->id[k] = id; t->n[k] = 0; t->count++; }
     t->n[k]++;
 }
-static int walk(const uint8_t *img, uint32_t size, uint32_t root, uint32_t dir, int level, uint32_t type, Langs *text, Langs *ver)
+static int walk(const uint8_t *img, uint32_t size, uint32_t root, uint32_t dir, int level, uint32_t type, uint32_t *first, Langs *text, Langs *ver)
 {
     if (!fits(dir, 16, size)) return 0;
     uint32_t n = r16(img + dir + 12) + r16(img + dir + 14);
@@ -66,8 +72,9 @@ static int walk(const uint8_t *img, uint32_t size, uint32_t root, uint32_t dir, 
             if (s > size - root || !fits(root + s, 2, size) || !fits(root + s + 2, 2 * r16(img + root + s), size)) return 0;
         }
         if (off > size - root || !(to & 0x80000000u) != (level == 2)) return 0;       /* type, name, language, then the entry */
-        if (level < 2) { if (!walk(img, size, root, root + off, level + 1, level ? type : nm, text, ver)) return 0; continue; }
+        if (level < 2) { if (!walk(img, size, root, root + off, level + 1, level ? type : nm, first, text, ver)) return 0; continue; }
         if (!fits(root + off, 16, size) || !fits(r32(img + root + off), r32(img + root + off + 4), size)) return 0;
+        if (*first == NONE) *first = nm & 0xffff;
         count_lang(type == 16 ? ver : text, nm & 0xffff);
     }
     return 1;
@@ -96,12 +103,14 @@ static void look(void)
     if (w32_host_path("C:\\GOG Games\\Dungeon Siege\\Language.dll", path, sizeof path, 0)) return;
     FILE *f = fopen(path, "rb"); if (!f) return;                  /* none: most copies of the game */
     fclose(f);
-    uint8_t *img = map_pe(path, &size); Langs text = {.count = 0}, ver = {.count = 0};
+    uint8_t *img = map_pe(path, &size); uint32_t lang = NONE; Langs text = {.count = 0}, ver = {.count = 0};
     uint32_t pe = img ? r32(img + 0x3c) : 0, rsrc = img ? r32(img + pe + 24 + 96 + 8 * 2) : 0;
-    if (!img || !rsrc || rsrc > size || !walk(img, size, rsrc, rsrc, 0, 0, &text, &ver)) {
+    if (!img || !rsrc || rsrc > size || !walk(img, size, rsrc, rsrc, 0, 0, &lang, &text, &ver) || lang == NONE) {
         fprintf(stderr, "w32: Language.dll can't be read: the game's English text is used\n"); free(img); return;
     }
-    uint32_t lang = foreign(&text); if (!lang) lang = foreign(&ver);     /* (its version information, when the text says nothing) */
+    if (!lang) lang = foreign(&text);                     /* neutral: the game asks for the user's language, so what the file has */
+    if (!lang) lang = foreign(&ver);
+    if ((lang & 0x3ff) == 9) lang = 0;
     if (!western(lang) && !(opt && !strcmp(opt, "1"))) {
         if (!lang) fprintf(stderr, "w32: Language.dll is marked English: the game's own text is used (DS_LANGUAGE_DLL=1 opens it)\n");
         else fprintf(stderr, "w32: Language.dll is in a language (%x) whose letters can't be drawn yet: the game's English text is used\n", lang);
