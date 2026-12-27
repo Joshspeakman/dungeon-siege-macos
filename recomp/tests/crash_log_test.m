@@ -1,10 +1,12 @@
 // The crash log's text: nothing personal survives, the report says where the game stopped, the issue link fits, the
 // folder keeps the newest 20, and the launcher option is on unless turned off.
 //   clang -fobjc-arc -framework AppKit recomp/tests/crash_log_test.m -o <dir>/crash_log_test && <dir>/crash_log_test
+// CRASHLOG_TEST_RELAY=<address> (crash_relay_test.mjs --serve) also sends one report there, as the window does.
 // CRASHLOG_TEST_DIR=<dir> puts its files there (default: the temporary folder); CRASHLOG_SHOT=<png> draws the window.
 #define CRASHLOG_GAME @"Test Game"
 #define CRASHLOG_REPO @"owner/test-game"
 #define CRASHLOG_OPTIONS @[@"resolution", @"frameRate"]
+#define CRASHLOG_ID @"dungeon-siege"
 #define CRASHLOG_NO_HOST
 #include "../host/crash_log.m"
 
@@ -23,26 +25,49 @@ int main(void)
                                 @"a4:83:e7", @"1B4E28BA", @"/Users/guest"]) {
             if ([t containsString:bad]) { fprintf(stderr, "FAIL: \"%s\" survived:\n%s\n", bad.UTF8String, t.UTF8String); fails++; }
         }
-        CHECK([t containsString:@"~/Games/X/game-files/a.dat"] && [t containsString:@"127.0.0.1"] && [t containsString:@"mpatelx"]);   /* whole words only */
+        CHECK([t containsString:@"~/…/a.dat"] && [t containsString:@"127.0.0.1"] && [t containsString:@"mpatelx"]);   /* whole words only */
+        t = crashlog_scrub_as(@"save C:\\Users\\player\\Documents\\Dungeon Siege\\Save\\Mira the Bold.dssave and /x/Sir Patel.dsparty, Mira alone, MIRAS-MACBOOK-P\n"
+                               "fe80::1c2b:3aff:fe4d:1 and 2001:db8:0:1:2:3:4:5 at 10:00:00, std::string, Thread 0::  queue\n"
+                               "/Users/mpatel/My Secret Clients/Acme/run.log then (/Volumes/Backup/Private Stuff/deep/b.dat) in /opt/ds data/log and /opt/DS game/x",
+                               @"/Users/mpatel", @"mpatel", @"Mira Patel", @"Miras-MacBook-Pro.local");
+        for (NSString *bad in @[@"Mira", @"MIRAS", @"Bold", @"Patel", @"fe80", @"2001:db8", @"Secret", @"Acme", @"Private Stuff", @"Backup"])
+            if ([t containsString:bad]) { fprintf(stderr, "FAIL: \"%s\" survived:\n%s\n", bad.UTF8String, t.UTF8String); fails++; }
+        CHECK([t containsString:@"(saved game).dssave"] && [t containsString:@"at 10:00:00, std::string, Thread 0::  queue"] && [t containsString:@"~/…/run.log"]);
+        crashlog_places = @[@[@"/opt/ds data", @"(data folder)"], @[@"/opt/DS game", @"(game folder)"]];
+        CHECK([crashlog_scrub_as(@"/opt/ds data/log /opt/DS game/x", @"", @"", @"", @"") isEqualToString:@"(data folder)/log (game folder)/x"]);
+        crashlog_places = nil;
         CHECK([crashlog_scrub_as(@"al and metal", @"/Users/al", @"al", @"", @"") isEqualToString:@"user and metal"]);   /* a short name, not inside words */
 
         /* a runtime report as crash.c writes it, with the real home and account in it: none of it reaches the text */
         NSString *home = NSHomeDirectory(), *me = NSUserName();
         NSString *full = [NSString stringWithFormat:@"Native - crash report\n2026-01-01 10:00:00 PST\n\nWHAT HAPPENED\n  The game's code stopped: access violation.\n"
             "  where: x86 0040a0b0 (Game.exe, in function 0040a000 +0xb0)\n  12 s after launch; 700 frames presented\n\nSYSTEM\n  build x; settings: DS_LOG_FILE=%@/Games/T/t.log\n\n"
+            "FAILED CODE (the instruction that failed, before any handler ran)\n  at f_0040a000+0x74 (game code: function 0040a000, Game.exe)\n  write of x86 address 00000002\n  called from:\n    f_00401000+0x8 (game code: function 00401000, Game.exe)\n\n"
+            "GAME REGISTERS (x86, thread that failed)\n  eax 00000001\n\n"
             "THREADS (the one that failed or is stuck is usually the game main thread)\n  [macOS UI thread]\n    running\n      mach_msg+0x18\n"
             "  [game main thread]\n    Windows thread id 0x100 (this thread wrote the report)\n    running\n"
             "      f_0040a000                    game code: function 0040a000 (Game.exe)\n      f_00401000                    game code: function 00401000 (Game.exe)\n"
-            "    last Windows calls (oldest first):\n      Sleep x3\n\nLOADED GAME CODE\n  00400000  Game.exe\n\nLOG (end of %@/Games/T/t.log)\nopened %@/Games/T/save by %@\nlast line\n",
+            "    last Windows calls (oldest first):\n      Sleep x3\n\nLOADED GAME CODE\n  00400000  Game.exe\n\nHOST ADDRESSES (load address 0x1, slide 0)\n  failed code: 0x10 0x20\n\n"
+            "LOG (end of %@/Games/T/t.log)\nopened %@/Games/T/save by %@\nlast line\n",
             home, home, home, me];
-        NSString *text = crashlog_compose(full, @"Test Game stopped unexpectedly.", @"resolution 1920x1080", nil);
+        full = [full stringByReplacingOccurrencesOfString:@"  where: x86 0040a0b0 (Game.exe, in function 0040a000 +0xb0)\n"
+                                               withString:@"  failed in: f_0040a000+0x74 (game code: function 0040a000, Game.exe), write of x86 address 00000002\n"];
+        full = [full stringByReplacingOccurrencesOfString:@"/Games/T/t.log\n\nFAILED" withString:@"/Games/T/t.log DS_COMPUTERNAME=MIRA DS_USERNAME=Mira DS_ARGS=ip=1 DS_MODS=a b.dsres,c.dsres DS_EXPANSION=1\n\nFAILED"];
+        NSArray *both = crashlog_report(@"abc1234", @"resolution 1920x1080", @"Test Game stopped unexpectedly.", full, nil, nil);
+        NSString *text = both[0], *start = both[1];
         CHECK(![text containsString:home] && ![text containsString:[@"/Users/" stringByAppendingString:me]]);
         CHECK(me.length < 3 || [text rangeOfString:crashlog_word(me) options:NSRegularExpressionSearch].location == NSNotFound);
-        CHECK(![text containsString:@"DS_LOG_FILE"]);                                         /* the settings line stays out */
-        CHECK([text containsString:@"access violation"] && [text containsString:@"where: x86 0040a0b0"] && [text containsString:@"f_0040a000"]);
-        CHECK([text containsString:@"Session log (last lines):"] && [text containsString:@"last line"] && ![text containsString:@"Sleep x3"]);
-        CHECK([text containsString:@"Options: resolution 1920x1080"] && [text containsString:@"macOS: "] && [text containsString:@"Mac: "]);
-        CHECK([crashlog_title(@"x", text) isEqualToString:@"Crash: Test Game: The game's code stopped: access violation."]);
+        for (NSString *no in @[@"DS_LOG_FILE", @"DS_COMPUTERNAME", @"DS_USERNAME", @"MIRA", @"Mira", @"DS_ARGS", @"PST"]) CHECK(![text containsString:no]);
+        CHECK([text containsString:@" settings: DS_MODS=a b.dsres,c.dsres DS_EXPANSION=1"]);
+        for (NSString *yes in @[@"access violation", @"failed in: f_0040a000+0x74", @"FAILED CODE", @"called from:", @"GAME REGISTERS", @"[macOS UI thread]", @"Sleep x3", @"LOADED GAME CODE",
+                                @"failed code: 0x10 0x20", @"Session log (last lines):", @"last line", @"Options: resolution 1920x1080", @"macOS: ", @"Mac: ", @"Build: abc1234"])
+            if (![text containsString:yes]) { fprintf(stderr, "FAIL: no \"%s\" in the report\n", yes.UTF8String); fails++; }
+        CHECK([text componentsSeparatedByString:@"access violation"].count == 2 && [start containsString:@"write of x86 address 00000002"] && start.length < text.length);
+        CHECK([crashlog_signature(text) isEqualToString:@"f_0040a000 write"] && [crashlog_signature(@"nothing") isEqualToString:@""]);
+        CHECK([crashlog_title(@"x", text) isEqualToString:@"Test Game: crash in f_0040a000 write"]);
+        CHECK([crashlog_title(@"x", @"  It stopped.") isEqualToString:@"Crash: Test Game: It stopped."]);
+        NSDictionary *pay = [NSJSONSerialization JSONObjectWithData:crashlog_payload(@"T", text, [NSString stringWithFormat:@"in %@/x, mail a@b.co", home]) options:0 error:nil];
+        CHECK([pay[@"report"] isEqualToString:text] && [pay[@"signature"] isEqualToString:@"f_0040a000 write"] && [pay[@"note"] isEqualToString:@"in ~/x, mail (e-mail)"] && pay.count == 5);
 
         /* a report macOS writes (.ips): Apple's layout, every section; the image UUIDs kept, the home folder not */
         {
@@ -63,7 +88,7 @@ int main(void)
             NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:body options:0 error:nil] encoding:NSUTF8StringEncoding];
             [[@"{\"app_name\":\"Game\"}\n" stringByAppendingString:json] writeToFile:ips atomically:YES encoding:NSUTF8StringEncoding error:nil];
             NSArray *apple = crashlog_apple_text(ips, @"abc1234");
-            CHECK(apple.count == 2);
+            CHECK(apple.count == 2 && ![apple[0] containsString:@"+0000"]);
             NSArray *r = crashlog_report(@"abc1234", @"window", @"Test Game stopped unexpectedly.", nil, apple, @[@"last log line"]);
             NSString *t = r[0], *st = r[1];
             for (NSString *sec in @[@"Process:", @"Path:", @"Identifier:", @"Version:", @"Code Type:", @"Date/Time:", @"OS Version:", @"Hardware Model:", @"Exception Type:",
@@ -106,6 +131,23 @@ int main(void)
             NSView *v = w.contentView.superview ?: w.contentView; NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
             [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
             [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@(getenv("CRASHLOG_SHOT")) atomically:YES];
+        }
+        {   /* the window: what is saved is what is shown, with the player's edits and words */
+            [NSApplication sharedApplication]; CrashLogPanel *p = [CrashLogPanel new]; (void)crashlog_window(p, @"Test Game stopped unexpectedly.", text, saved);
+            p.view.string = [text stringByReplacingOccurrencesOfString:@"last line" withString:@"(taken out)"]; p.note.stringValue = @"opening a chest";
+            NSString *out = [data stringByAppendingPathComponent:@"export.txt"]; CHECK([p saveTo:[NSURL fileURLWithPath:out]]);
+            NSString *x = [NSString stringWithContentsOfFile:out encoding:NSUTF8StringEncoding error:nil];
+            CHECK([x containsString:@"(taken out)"] && ![x containsString:@"last line"] && [x hasSuffix:@"What I was doing: opening a chest\n"] && [x containsString:@"FAILED CODE"]);
+            if (getenv("CRASHLOG_TEST_RELAY")) {   /* Send, through the service, to its stand-in for GitHub */
+                p.view.string = [text stringByReplacingOccurrencesOfString:@"Test Game: crash report" withString:@"Dungeon Siege: crash report"];
+                __block NSURL *page = nil; __block NSString *why = nil; __block BOOL done = NO;
+                crashlog_post(crashlog_relay(), crashlog_payload(p.title, p.shown, p.note.stringValue), ^(NSURL *u, NSString *w) { page = u; why = w; done = YES; });
+                for (int k = 0; k < 100 && !done; k++) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+                CHECK(done && !page && [why containsString:@"didn't accept"]);   /* (this test's repository isn't the one it filed to: the page is refused) */
+                done = NO; crashlog_post([NSURL URLWithString:@"http://127.0.0.1:9/"], [NSData data], ^(NSURL *u, NSString *w) { page = u; why = w; done = YES; });
+                for (int k = 0; k < 100 && !done; k++) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+                CHECK(done && !page && [why containsString:@"no connection"]);
+            }
         }
         [NSFileManager.defaultManager removeItemAtPath:data error:nil];
     }

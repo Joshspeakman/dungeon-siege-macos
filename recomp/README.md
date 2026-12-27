@@ -74,13 +74,16 @@ Crash and hang reports (`runtime/win32/crash.c`): plain text files in `~/Games/D
 written when the game's code faults, the runtime or the macOS side crashes (signals, abort, Objective-C exceptions),
 or the game stops responding — no frame and no window message for `DS_HANG_SECONDS` (default 20; 0 = off), or the
 macOS UI thread stalls for 10 s. Hang reports are written while the game is still stuck (so they survive a
-force-quit) and renamed `hang-recovered-*` if it continues. A report has the reason and x86 location, the game's
-registers and stack, every thread's stack (recompiled functions are `f_<x86 address>`), what each thread waits for
+force-quit) and renamed `hang-recovered-*` if it continues. A report has the reason and x86 location, the code
+that failed (`FAILED CODE`: the instruction, its callers, the processor's registers and the instructions around it, taken
+before the game's own exception handler runs), the game's registers and stack, every thread's stack (recompiled functions are `f_<x86 address>`), what each thread waits for
 (handles, critical sections and their owners), each thread's last 32 Windows calls, the Mac and settings, and the end
 of the log. After a crash the app offers the report; a report from a session that ended badly is offered at the next
 launch. Ctrl-T (`kill -INFO <pid>`) writes a snapshot report. `tools/symbolize-report.py <report>` maps its host
 addresses onto exact x86 instructions (needs the build's object files). Test mode only:
-`DS_CRASHTEST=fault|hang|stall|abort|hostcrash|uihang@<seconds>` exercises each path.
+`DS_CRASHTEST=fault|heap|hang|stall|abort|hostcrash|uihang@<seconds>` exercises each path
+(`heap`: the game's own free meets a damaged heap record). What the player sees, saves and sends is `host/crash_log.m`'s
+text, with personal details taken out; `crash-relay/` is the service Send report posts to.
 
 Audio switches: `W32_AUDIO_MUTE=1` (play silence, keep everything else), `W32_AUDIOLOG=1` (output level once per second),
 `W32_AUDIO_DUMP=<file.wav>` (record the output), `W32_MILES=native` (the hand-written Miles instead of the recompiled

@@ -7,7 +7,7 @@
  *   - the game stops responding: no frame presented and no message pumped for DS_HANG_SECONDS (default 20), or the
  *     macOS UI thread stalls for 10 s. Hang reports are written while the game is still stuck, so they exist even if
  *     the user force-quits; if the game recovers, the file is renamed hang-recovered-*.
- * Each report names the reason, the x86 location, every thread's stack (recompiled functions are f_<x86 address>),
+ * Each report names the reason, the code that failed and the processor's registers there, the x86 location, every thread's stack (recompiled functions are f_<x86 address>),
  * locks and waits, recent Windows calls, the Mac, the settings and the end of the log. */
 #include "w32.h"
 #include <execinfo.h>
@@ -142,6 +142,50 @@ static void write_stack(int fd, ThreadInfo *t)
     }
     if (!t->nbt) dprintf(fd, "      (no stack: the thread did not answer)\n");
 }
+/* "f_00405100+0x74 (game code: function 00405100, DungeonSiege.exe)" for a host address */
+static int describe_host(char *out, size_t cap, uint64_t pc)
+{
+    Dl_info di;
+    if (!pc || !dladdr((void *)pc, &di) || !di.dli_sname) { snprintf(out, cap, "?"); return 0; }
+    long off = (long)((char *)pc - (char *)di.dli_saddr);
+    if (!strncmp(di.dli_sname, "f_", 2) || !strncmp(di.dli_sname, "b_", 2)) {
+        uint32_t ga = (uint32_t)strtoul(di.dli_sname + 2, 0, 16); const char *img = image_of(ga);
+        snprintf(out, cap, "%s+%#lx (game code: function %08x, %s)", di.dli_sname, off, ga, img ? img : "?");
+    } else snprintf(out, cap, "%s+%#lx", di.dli_sname, off);
+    return 1;
+}
+/* The return addresses above the failing instruction, by the frame pointers it had: the link register first (a function
+ * that calls nothing has no frame of its own, and a stack taken from the handler leaves it out). */
+static int fault_frames(const W32Fault *f, uint64_t *out, int cap)
+{
+    int n = 0; uint64_t fp = f->fp, rec[2];
+    if (n < cap) out[n++] = f->lr;
+    while (n < cap && fp && !(fp & 7) && safe_read((void *)fp, rec, sizeof rec) && rec[1]) {
+        if (rec[1] != out[n - 1]) out[n++] = rec[1];
+        if (rec[0] <= fp) break;                              /* frames only go up the stack */
+        fp = rec[0];
+    }
+    return n;
+}
+static void write_fault(int fd, const W32Fault *f)
+{
+    char d[256]; uint64_t up[24]; int n = fault_frames(f, up, 24);
+    dprintf(fd, "FAILED CODE (the instruction that failed, before any handler ran)\n");
+    describe_host(d, sizeof d, f->pc); dprintf(fd, "  at %s\n", d);
+    if (f->guest) dprintf(fd, "  %s of x86 address %08x\n", f->write ? "write" : "read", f->ga);
+    else dprintf(fd, "  address %#llx\n", (unsigned long long)f->addr);
+    dprintf(fd, "  called from:\n");
+    for (int i = 0; i < n; i++) { describe_host(d, sizeof d, up[i]); dprintf(fd, "    %s\n", d); }
+    dprintf(fd, "  processor registers (the game's x86 registers are among them):");
+    for (int i = 0; i < 29; i++) dprintf(fd, "%sx%d %llx", i % 6 ? "  " : "\n    ", i, (unsigned long long)f->x[i]);
+    dprintf(fd, "\n    fp %llx  lr %llx  sp %llx  pc %llx\n", (unsigned long long)f->fp, (unsigned long long)f->lr, (unsigned long long)f->sp, (unsigned long long)f->pc);
+    dprintf(fd, "  instructions (the failing one marked):");      /* finds the place in another build of the same source */
+    for (int i = -24; i < 8; i++) {
+        uint32_t v; if (!safe_read((void *)(f->pc + 4 * (int64_t)i), &v, 4)) continue;
+        dprintf(fd, "%s%s%08x", (i + 24) % 8 ? " " : "\n    ", i ? "" : ">", v);
+    }
+    dprintf(fd, "\n\n");
+}
 static void write_wait(int fd, ThreadInfo *t, uint64_t now)
 {
     uint64_t since = t->wsince; double secs = since && since < now ? (now - since) / 1e9 : 0;   /* may change under us */
@@ -189,7 +233,14 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
     int hang = !strcmp(kind, "hang");
     dprintf(fd, "Dungeon Siege Native - %s report\n%s\n\n", hang ? "not responding" : "crash", when);
     dprintf(fd, "WHAT HAPPENED\n  %s\n", reason);
-    if (guest_pc) { char d[160]; describe_guest(d, sizeof d, guest_pc); dprintf(fd, "  where: %s\n", d); }
+    const W32Fault *fault = hang ? 0 : w32_fault;
+    if (fault) {
+        char d[256]; describe_host(d, sizeof d, fault->pc);
+        dprintf(fd, "  failed in: %s", d);
+        if (fault->guest) dprintf(fd, ", %s of x86 address %08x", fault->write ? "write" : "read", fault->ga);
+        dprintf(fd, "\n");
+    }
+    if (guest_pc && !(fault && fault->ga == guest_pc)) { char d[160]; describe_guest(d, sizeof d, guest_pc); dprintf(fd, "  where: %s\n", d); }
     dprintf(fd, "  %.0f s after launch; %llu frames presented (last %.1f s ago); messages last pumped %.1f s ago\n\n",
             (now - t_start) / 1e9, (unsigned long long)hb_count[0], hb[0] ? (now - hb[0]) / 1e9 : -1.0, hb[1] ? (now - hb[1]) / 1e9 : -1.0);
 
@@ -200,16 +251,19 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
     uint32_t mw = 0, mh = 0; dsr_mode_size(&mw, &mh);
     dprintf(fd, "SYSTEM\n  build %s; macOS %s (%s); %s, %.0f GB; screen %dx%d @%.0fx; game display mode %ux%u\n",
             build_id, os, osb, model, mem / 1073741824.0, w32_screen_w, w32_screen_h, w32_screen_scale, mw, mh);
+    dprintf(fd, "  compiled with %s\n", __clang_version__);
     dprintf(fd, "  settings:");
     extern char **environ; int any = 0;
     for (char **e = environ; *e; e++) if (!strncmp(*e, "DS_", 3) || !strncmp(*e, "W32_", 4) || !strncmp(*e, "DSR_", 4)) { dprintf(fd, " %s", *e); any = 1; }
     dprintf(fd, "%s\n\n", any ? "" : " (defaults)");
 
+    if (fault) write_fault(fd, fault);
     if (c) {
-        dprintf(fd, "GAME REGISTERS (x86, thread that failed)\n  eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x\n",
+        dprintf(fd, "GAME REGISTERS (x86, thread that failed%s)\n  eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x\n",
+                fault ? ": as last stored, maybe by its exception handler" : "",
                 c->eax, c->ebx, c->ecx, c->edx, c->esi, c->edi, c->ebp, c->esp);
         dprintf(fd, "  stack (code addresses annotated):\n");
-        for (int i = 0; i < 24; i++) {
+        for (int i = 0; i < 64; i++) {
             uint32_t v; if (!g32(c->esp + 4u * (uint32_t)i, &v)) { dprintf(fd, "    [esp+%02x] (unreadable)\n", 4 * i); break; }
             char d[160] = ""; if (image_of(v) && nearest_fn(v) && v - nearest_fn(v) < 0x4000) describe_guest(d, sizeof d, v);
             dprintf(fd, "    [esp+%02x] %08x  %s\n", 4 * i, v, d);
@@ -232,10 +286,14 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
     dprintf(fd, "\nLOADED GAME CODE\n");
     for (unsigned k = 0; k < rt_images_n; k++) dprintf(fd, "  %08x  %s\n", rt_images[k].base, *rt_images[k].name ? rt_images[k].name : "DungeonSiege.exe");
 
-    /* for developers: host addresses, to map onto exact x86 instructions with tools/symbolize-report.sh (atos) */
+    /* for developers: host addresses, to map onto exact x86 instructions with tools/symbolize-report.py (atos) */
     const struct mach_header *mh0 = 0; intptr_t slide = 0;
     for (uint32_t i = 0; i < _dyld_image_count(); i++) if (strstr(_dyld_get_image_name(i), "DungeonSiegeNative")) { mh0 = _dyld_get_image_header(i); slide = _dyld_get_image_vmaddr_slide(i); break; }
     dprintf(fd, "\nHOST ADDRESSES (load address %p, slide %#lx)\n", (void *)mh0, (long)slide);
+    if (fault) {
+        uint64_t up[24]; int n = fault_frames(fault, up, 24);
+        dprintf(fd, "  failed code: %#llx", (unsigned long long)fault->pc); for (int i = 0; i < n; i++) dprintf(fd, " %#llx", (unsigned long long)up[i]); dprintf(fd, "\n");
+    }
     for (int k = 0; k < 256; k++) {
         ThreadInfo *t = &threads[k]; if (!t->used || !t->nbt) continue;
         dprintf(fd, "  %s:", t->name); for (int i = 0; i < t->nbt && i < 40; i++) dprintf(fd, " %p", t->bt[i]); dprintf(fd, "\n");
@@ -243,8 +301,8 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
 
     int lf = open(log_path, O_RDONLY);                       /* the end of the log */
     if (lf >= 0) {
-        off_t end = lseek(lf, 0, SEEK_END), from = end > 6000 ? end - 6000 : 0; char buf[6001];
-        lseek(lf, from, SEEK_SET); ssize_t n = read(lf, buf, 6000); close(lf);
+        off_t end = lseek(lf, 0, SEEK_END), from = end > 12000 ? end - 12000 : 0; static char buf[12001];
+        lseek(lf, from, SEEK_SET); ssize_t n = read(lf, buf, 12000); close(lf);
         if (n > 0) {
             buf[n] = 0; char *p = buf; if (from) { char *nl = strchr(p, '\n'); if (nl) p = nl + 1; }
             dprintf(fd, "\nLOG (end of %s)\n%s\n", log_path, p);
@@ -268,13 +326,13 @@ void rt_fault_hook(Ctx *c, uint32_t pc, const char *what)
 /* ---- signals: runtime or host crashes ---- */
 static void crash_signal(int sig, siginfo_t *si, void *uc)
 {
-    (void)uc;
     static volatile int in; if (in++) { signal(sig, SIG_DFL); raise(sig); return; }
     if (now_ns() - last_written > 3000000000ull) {          /* not already explained by a report just written */
         extern __thread const char *fault_what;
         char r[300];
         if (sig == SIGABRT) snprintf(r, sizeof r, "The program stopped itself (abort)%s%s.", fault_what ? ": " : "", fault_what ? fault_what : "");
         else snprintf(r, sizeof r, "The macOS side of the program crashed: %s at address %p.", strsignal(sig), si ? si->si_addr : 0);
+        W32Fault here; if (sig != SIGABRT && uc && !w32_fault) { w32_fault_state(&here, uc, si ? si->si_addr : 0); w32_fault = &here; }
         w32_crash_report("crash", r, w32_cur_ctx, 0);
     }
     signal(sig, SIG_DFL); raise(sig);

@@ -7,14 +7,15 @@
 
 #define CRASHLOG_KEY @"crashLog"
 #define CRASHLOG_TOGGLE @"Keep a crash log"
-#define CRASHLOG_CAPTION @"If the game stops unexpectedly, a short log is saved and shown to you, with a button to send it as a report. " \
-    "It holds the game and its version, the error and where it stopped, your macOS version and Mac model. Nothing personal is " \
-    "collected: no name, no files, no game media. Nothing is sent unless you press Send report."
+#define CRASHLOG_CAPTION @"If the game stops unexpectedly, a report is saved and shown to you. You can send it to the project or save it " \
+    "as a text file. It holds the game and its version, the error and the code that was running, the display settings and mods in use, " \
+    "your macOS version and Mac model. Your name, folders, saved game names, computer name and network addresses are taken out. " \
+    "Nothing is sent unless you press Send report; sent reports are public on the project's GitHub page."
 
 /* The launcher's row: two choices, the first (on) the default. */
 static inline NSArray<NSDictionary *> *crashlog_choices(void)
 {
-    return @[@{@"value": @"on", @"label": CRASHLOG_TOGGLE, @"note": @"Nothing personal; sent only if you press Send report"},
+    return @[@{@"value": @"on", @"label": CRASHLOG_TOGGLE, @"note": @"Personal details removed; sent only if you press Send report"},
              @{@"value": @"off", @"label": @"Off", @"note": @"No log is kept or shown"}];
 }
 static inline BOOL crashlog_pref_on(NSDictionary *saved)

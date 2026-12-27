@@ -1383,7 +1383,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     DSSection *display = [DSSection new], *graphics = [DSSection new], *modsSec = [DSSection new], *updSec = [DSSection new];
     DSRow *crashRow = [DSRow new]; crashRow.title = @"Crash Log"; crashRow.choices = crashlog_choices(); crashRow.index = crashlog_pref_on(saved) ? 0 : 1;
     DSSection *crashSec = [DSSection new]; crashSec.title = @"Crash Log"; crashSec.rows = @[crashRow]; crashSec.caption = CRASHLOG_CAPTION;
-    crashSec.summary = ^NSString * { return crashRow.index ? @"Off · No log is kept" : @"On · Nothing personal; sent only if you choose"; };
+    crashSec.summary = ^NSString * { return crashRow.index ? @"Off · No log is kept" : @"On · Sent only if you choose"; };
     display.title = @"Display"; display.rows = notch_height() > 0 ? @[res, ui, notch, fps, dist, gam] : @[res, ui, fps, dist, gam];
     graphics.title = @"Graphics"; graphics.rows = @[flt, det, gsh, shd, she];
     modsSec.title = @"Mods"; modsSec.summary = ^NSString * { return mods.choices[mods.index][@"label"]; };

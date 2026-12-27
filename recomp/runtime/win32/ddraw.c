@@ -433,7 +433,7 @@ M(s_BltFast, 6) ME(DSurface, O_SURF)
     RET(DD_OK, 6);
 END
 /* flip / present */
-/* test mode only (DS_TEST=1): DS_CRASHTEST=fault|hang|stall|abort|hostcrash@<seconds> (uihang: host) exercises the crash reports */
+/* test mode only (DS_TEST=1): DS_CRASHTEST=fault|heap|hang|stall|abort|hostcrash@<seconds> (uihang: host) exercises the crash reports */
 static void crash_test(Ctx *c)
 {
     static int armed = -1; static double at; static char kind[16]; static uint64_t t0;
@@ -444,6 +444,11 @@ static void crash_test(Ctx *c)
     if (!armed || (now_us() - t0) / 1e6 < at) return;
     armed = 0;
     if (!strcmp(kind, "fault")) rt_unhandled(c, rt_r32(G_MEM, c->esp), "crash test: simulated fault in game code");
+    if (!strcmp(kind, "heap")) {   /* a damaged heap record: the game's own free (x86 00405100) merges with a free neighbour whose links are 0 */
+        uint32_t pg = vm_alloc(0, 0x20000, 0x3000, 4), b = ((pg + 0xffff) & ~0xffffu) + 0x40; Ctx t = *c;
+        rt_w16(G_MEM, b, 0x12); rt_w16(G_MEM, b + 0x10, 0x10); t.ecx = b + 2; t.edx = 0; t.esp -= 0x100; rt_w32(G_MEM, t.esp, 0);
+        rt_call(&t, 0x405100);
+    }
     if (!strcmp(kind, "hang")) { fprintf(stderr, "crash test: game main thread stops\n"); for (;;) sleep(60); }
     if (!strcmp(kind, "stall")) { fprintf(stderr, "crash test: game main thread pauses 10 s\n"); uint64_t e = now_us() + 10000000; while (now_us() < e) usleep(100000); }
     if (!strcmp(kind, "abort")) abort();

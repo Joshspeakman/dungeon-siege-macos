@@ -84,4 +84,9 @@ extern void (*w32_callback_hook)(Ctx *c, uint32_t fn);   /* harness: run the gue
 
 /* tracing (harness) */
 void w32_trace_import(Ctx *c, uint32_t index);
+/* A fault in progress on this thread: the processor's state at the failing instruction, kept while the game's own
+ * exception handlers run (seh.c), so a crash report can name the code that failed and not only the handler (crash.c). */
+typedef struct W32Fault { uint64_t x[29], fp, lr, sp, pc, addr; uint32_t ga; int guest, write; struct W32Fault *prev; } W32Fault;
+extern __thread W32Fault *w32_fault;
+void w32_fault_state(W32Fault *f, void *uc, void *addr);
 #endif

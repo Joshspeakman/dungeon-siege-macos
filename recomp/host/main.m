@@ -500,6 +500,8 @@ static void show_report_alert_plain(NSString *title, NSString *path)
 }
 #define CRASHLOG_GAME @"Dungeon Siege"
 #define CRASHLOG_REPO @"Joshspeakman/dungeon-siege-macos"
+#define CRASHLOG_ID @"dungeon-siege"
+#define CRASHLOG_RELAY @""   /* the report service's address (recomp/crash-relay/README.md); empty: Send report opens the GitHub page */
 #define CRASHLOG_OPTIONS @[@"resolution", @"interfaceSize", @"frameRate", @"notch"]
 #include "crash_log.m"   /* the crash log (launcher option "Keep a crash log"): show_report_alert */
 /* The Dungeon Siege Benchmark (the launch window's Game: Benchmark, DS_BENCHMARK=1): the game writes each frame's time to

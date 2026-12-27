@@ -321,9 +321,9 @@ Open issues: [github.com/Joshspeakman/dungeon-siege-macos/issues](https://github
   `--game-dir`.
 - **"the native build is for Apple Silicon Macs":** the build needs an M-series Mac.
 - **The usage message when running `./install.sh` with no options:** no app is installed yet, so give a game option.
-- **A crash or freeze:** the app writes a report to `~/Games/DungeonSiegeNative/CrashReports` (also while a frozen
-  game is still stuck) and offers it on the next launch. Attach it, and the log
-  (`~/Games/DungeonSiegeNative/DungeonSiegeNative.log`), when reporting a problem.
+- **A crash or freeze:** the app shows a report, also for a game that froze and was force-quit (on the next launch). Send
+  it, or save it as a text file and attach that to an issue: see [Crash log](#crash-log). The unedited originals in
+  `~/Games/DungeonSiegeNative/CrashReports` hold folder names, so attach the saved file and not those.
 - **Sound problems:** start it from Terminal with the hand-written sound system instead of the game's own:
   `W32_MILES=native "$HOME/Applications/Dungeon Siege Native.app/Contents/MacOS/launcher"`.
 - **Skip the launch window** (play with the saved settings):
@@ -334,12 +334,23 @@ Open issues: [github.com/Joshspeakman/dungeon-siege-macos/issues](https://github
 ## Crash log
 
 The launch window's **Crash Log** setting ("Keep a crash log") is on unless you turn it off. When the game stops
-unexpectedly, a short log is saved in the data folder's `crash-logs` folder (the newest 20 are kept) and shown to you,
-with Copy, Show the file and **Send report…**. It holds the game and its build, how it ended, where it stopped, your
-macOS version and Mac model, the display options and the end of the session log. Nothing personal is collected: the
-home folder, account and computer names, drive names and network addresses are removed, and no files or game media are
-included. Nothing is sent on its own: Send report opens a GitHub issue page with the text filled in, which you read and
-submit yourself (it needs a GitHub account). With the setting off, crashes are handled as before.
+unexpectedly, a full report is saved in the data folder's `crash-logs` folder (the newest 20 are kept) and shown to you.
+You can edit it, add what you were doing, and then:
+
+- **Save full report…** writes it to a text file where you choose.
+- **Send report** sends it to the project as a GitHub issue. Issues are public. When the app has no report service to
+  send through, or can't reach it, the button opens the GitHub issue page with the start filled in and the full report
+  on the clipboard; submitting it there needs a GitHub account.
+- **Copy** and **Show the file** do what they say.
+
+What is in it: the game's build, how it ended, the code that failed with the processor's registers and the calls that led
+there, every thread's stack and last Windows calls, the display settings and mods in use, your macOS version and Mac
+model, the report macOS wrote for the crash, and the end of the session log.
+
+What is taken out: your account and full name, the computer's name, folder and drive names, saved game names, e-mail,
+network and hardware addresses, and the time zone. Nothing is sent unless you press Send report. The report service
+(`recomp/crash-relay`) stores nothing, and your network address isn't part of what it files. With the setting off,
+crashes are handled as before.
 
 ## How it works
 

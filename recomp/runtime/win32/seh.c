@@ -85,6 +85,13 @@ static int lifted_code(void *p)
     if (!(a & 3)) atomic_store_explicit(&cache[k], a | (uintptr_t)ours, memory_order_relaxed);   /* arm64 instructions: 4-byte aligned */
     return ours;
 }
+__thread W32Fault *w32_fault;
+void w32_fault_state(W32Fault *f, void *uc, void *addr)
+{
+    struct __darwin_ucontext *u = uc; const struct __darwin_arm_thread_state64 *s = &u->uc_mcontext->__ss;
+    memcpy(f->x, s->__x, sizeof f->x); f->fp = s->__fp; f->lr = s->__lr; f->sp = s->__sp; f->pc = s->__pc;
+    f->addr = (uint64_t)addr; f->ga = 0; f->guest = 0; f->write = (int)(u->uc_mcontext->__es.__esr >> 6) & 1; f->prev = w32_fault;
+}
 static void on_fault(int sig, siginfo_t *si, void *uc)
 {
     uint8_t *a = (uint8_t *)si->si_addr; Ctx *c = w32_cur_ctx;
@@ -93,6 +100,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
         struct __darwin_ucontext *u = uc; uint32_t esr = (uint32_t)u->uc_mcontext->__es.__esr;
         uint32_t write = (esr >> 6) & 1;                                         /* data abort: WnR */
         uint32_t info[2] = {write, ga};
+        W32Fault here; w32_fault_state(&here, uc, a); here.ga = ga; here.guest = 1; w32_fault = &here;
         {   /* only faults raised by recompiled game code are the game's; anything else is a runtime bug */
             Dl_info di = {0}; void *pc = (void *)u->uc_mcontext->__ss.__pc, *lr = (void *)u->uc_mcontext->__ss.__lr;
             int ours = lifted_code(pc) || lifted_code(lr);                      /* lr: memmove/memset called by recompiled code (rep movs/stos) */
@@ -116,9 +124,10 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
             extern int vm_page_state(uint32_t);
             for (uint32_t p = ga & ~0x3fffu; p < (ga & ~0x3fffu) + 0x4000; p += 0x1000) {
                 if (p == (ga & ~0xfffu) || vm_page_state(p) != 1) continue;
-                uint32_t ni[2] = {0, p};
+                uint32_t ni[2] = {0, p}; here.ga = p; here.write = 0;
                 w32_dispatch(c, EXCEPTION_ACCESS_VIOLATION, 0, 0, 2, ni);
             }
+            w32_fault = here.prev;
             return;                                                             /* retry the access */
         }
         fprintf(stderr, "recomp: unhandled access violation (%s %08x) in thread %x\n", write ? "write to" : "read of", ga, w32_tid(c));
@@ -165,7 +174,7 @@ IMPL(kernel32, RtlUnwind)
 }
 
 /* an exception was handled by an __except block further up: the dispatch in progress is abandoned */
-void w32_seh_abandon(void) { exc_depth = 0; }
+void w32_seh_abandon(void) { exc_depth = 0; w32_fault = NULL; }
 
 /* CPU exceptions raised by recompiled code (illegal instruction, int n, int3): dispatched like hardware exceptions */
 int w32_raise_cpu_exception(Ctx *c, uint32_t pc, uint32_t code)
