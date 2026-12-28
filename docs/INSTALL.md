@@ -59,6 +59,7 @@ All options:
 |---|---|
 | `--game-dir DIR` | An installed GOG or Steam game folder (the one holding `DungeonSiege.exe`). |
 | `--gog-installer FILE` | The GOG offline installer, unpacked into `<data>/gog-extract` with `innoextract`. |
+| `--language LANG` | With `--gog-installer`: the language to unpack, `en`, `fr`, `de`, `es` or `it`. Without it, the Mac's own language if the installer has it, otherwise English. |
 | `--steam [DIR]` | The Steam edition (see *The Steam edition* below). |
 | `--expansion DIR` | Legends of Aranna from your own copy ([LEGENDS-OF-ARANNA.md](LEGENDS-OF-ARANNA.md)). |
 | `--mods DIR` | Every mod archive under `DIR`, added to the launcher's Mods list ([MODS.md](MODS.md)). |

@@ -123,6 +123,16 @@ copied into the data folder (`game-files`; from the same disk an APFS clone, whi
 folder you named can be deleted afterwards; `--in-place` reads it there instead, and then it has to stay. The game
 folder is only ever read.
 
+### Playing in French, German, Spanish or Italian
+
+The game shows the language of the copy you give it. A translated copy has `Language.dll` next to `DungeonSiege.exe` and
+`Language.dsres` in `Resources`; both are needed, and without them the game is in English.
+
+- **From GOG:** the offline installer is listed as English and holds all the languages. Choose one when you install the
+  game on a PC or in GOG Galaxy, or give `install.sh` the installer with `--language fr` (`de`, `es`, `it`).
+- **Japanese** copies play in English: the app can't draw Japanese letters yet.
+- Item names are stored in a save when the item is made, so items in older saves keep the language they were made in.
+
 ## Build from source
 
 ```sh
@@ -140,6 +150,7 @@ Every `install.sh` option:
 |---|---|
 | `--game-dir DIR` | Build from an installed GOG or Steam game folder. |
 | `--gog-installer FILE` | Unpack the GOG offline installer into `<data>/gog-extract` (with `innoextract`) and build from that. |
+| `--language LANG` | With `--gog-installer`: the language to unpack, `en`, `fr`, `de`, `es` or `it`. Without it, the Mac's own language if the installer has it, otherwise English. |
 | `--steam [DIR]` | The Steam edition: Steam's own download location, or `DIR`. Copied into `<data>/steam-game`. |
 | `--expansion DIR` | Add Legends of Aranna from your own copy: `Expansion.dsres`, `ExpVoices.dsres` and `Expansion.dsmap` (plus `XPRes.dsres` and `XPMap.dsmap` if present) are found anywhere under `DIR`. Only the data is used. |
 | `--mods DIR` | Add valid Dungeon Siege mod archives (`.dsres`, `.dsmap`) found under `DIR`, excluding the base game and expansion archives, to the launcher's Mods list. |

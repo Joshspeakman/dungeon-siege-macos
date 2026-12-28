@@ -1,6 +1,8 @@
 #!/bin/bash
 # install.sh --game-dir <GOG "Dungeon Siege" folder> [--app-dir DIR] [--data-dir DIR] [--in-place]
 # install.sh --gog-installer <setup_dungeon_siege_*.exe>      (GOG offline installer; needs: brew install innoextract)
+#            [--language en|fr|de|es|it]  which of the installer's languages to unpack; without it, the Mac's own when the
+#                                      installer has it, otherwise English
 # install.sh --steam [folder]          the Steam edition (app 39190), downloaded on the Mac through Steam's console
 #                                      (steam://open/console, then: download_depot 39190 39191); without a folder,
 #                                      Steam's download location is used. It is copied into the data folder. A build
@@ -41,7 +43,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 GAME=""; GOG_EXE=""; YH=""; LOA=""; MODS=""; BENCH=""; NODL="${DS_NO_DOWNLOADS:-}"; COL=""; SAVECOL=""; APPS="$HOME/Applications"; DATA="$HOME/Games/DungeonSiegeNative"
-NIGHTLY=""; AS_NIGHTLY=""; STEAM=""; ARGS=()
+NIGHTLY=""; AS_NIGHTLY=""; STEAM=""; GLANG=""; ARGS=()
 STEAM_SHA=c408ef77b39484d8ad82ba17859cf1e60b24d3baf6d429283a52b886d67f33ab
 STEAM_DEPOT="$HOME/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steamapps/content/app_39190/depot_39191"
 IN_PLACE=""
@@ -51,12 +53,23 @@ while [ $# -gt 0 ]; do
   ARGS+=("$1"); [ $# -gt 1 ] && case "$1" in --*) case "$2" in --*) ;; *) ARGS+=("$2");; esac;; esac
   if [ "$1" = --steam ]; then if [ $# -gt 1 ] && [ "${2#--}" = "$2" ]; then STEAM="$2"; shift 2; else STEAM="$STEAM_DEPOT"; shift; fi; continue; fi
   case "$1" in
-    --game-dir) GAME="$2"; shift 2;; --gog-installer) GOG_EXE="$2"; shift 2;; --app-dir) APPS="$2"; shift 2;; --data-dir) DATA="$2"; shift 2;;
+    --game-dir) GAME="$2"; shift 2;; --gog-installer) GOG_EXE="$2"; shift 2;; --language) GLANG="$2"; shift 2;; --app-dir) APPS="$2"; shift 2;; --data-dir) DATA="$2"; shift 2;;
     --no-downloads) NODL=1; shift;; --yesterhaven) YH="$2"; shift 2;; --expansion) LOA="$2"; shift 2;; --mods) MODS="$2"; shift 2;; --benchmark) BENCH="$2"; shift 2;;
     --collection) COL="$2"; shift 2;; --save-collection) SAVECOL="$2"; shift 2;;
     *) echo "unknown option $1"; exit 1;;
   esac
 done
+# GOG's offline installer holds the game in six languages, whose files have the same names: unpacked together, the last
+# one (Japanese) replaces the others. gog_language [asked for]: the one to unpack, as innoextract names it.
+gog_language() {
+  local l="${1:-}"
+  [ -n "$l" ] || l="$(defaults read -g AppleLanguages 2>/dev/null | sed -n 's/^[^A-Za-z]*\([a-z][a-z]\).*/\1/p' | head -1 || true)"
+  case "$l" in
+    fr*) echo fr-FR;; de*) echo de-DE;; es*) echo es-ES;; it*) echo it-IT;; en*) echo en-US;;
+    *) if [ -n "${1:-}" ]; then echo "--language takes en, fr, de, es or it" >&2; return 1; fi; echo en-US;;
+  esac
+}
+GLANG_ID="$(gog_language "$GLANG")" || exit 1
 # the stable app, or (--as-nightly, used by --nightly) the nightly one next to it
 APP_NAME="Dungeon Siege Native"; APP_SHOWN="Dungeon Siege"; APP_ID=native; APP_LOG=DungeonSiegeNative
 [ -n "$AS_NIGHTLY" ] && { APP_NAME="Dungeon Siege Nightly"; APP_SHOWN="Dungeon Siege Nightly"; APP_ID=nightly; APP_LOG=DungeonSiegeNightly; }
@@ -106,7 +119,7 @@ mods() {
   while IFS= read -r -d '' f; do
     n="$(basename "$f")"
     case "$(printf %s "$n" | tr '[:upper:]' '[:lower:]')" in
-      logic.dsres|objects.dsres|terrain.dsres|sound.dsres|voices.dsres|devlogic.dsres|world.dsmap|mpworld.dsmap) continue;;
+      language.dsres|logic.dsres|objects.dsres|terrain.dsres|sound.dsres|voices.dsres|devlogic.dsres|world.dsmap|mpworld.dsmap) continue;;
       expansion.dsres|expansion.dsmap|expvoices.dsres|xpres.dsres|xpmap.dsmap) continue;;
     esac
     [ "$(head -c 8 "$f")" = DSigTank ] || continue
@@ -224,10 +237,10 @@ if [ -n "$GOG_EXE" ]; then       # unpack the installer into the data folder; th
   command -v innoextract >/dev/null || { echo "innoextract is needed for --gog-installer: brew install innoextract"; exit 1; }
   # unpacked beside the last good unpacking and swapped in only when innoextract has finished, so a failed or
   # interrupted unpacking leaves that one as it was
-  X="$DATA/gog-extract"; rm -rf "$X.new"; mkdir -p "$X.new"; echo "== unpacking $GOG_EXE"
+  X="$DATA/gog-extract"; rm -rf "$X.new"; mkdir -p "$X.new"; echo "== unpacking $GOG_EXE ($GLANG_ID; --language en, fr, de, es or it chooses another)"
   # GOG's offline installer can come in parts (setup_….exe plus setup_…-1.bin, …): innoextract reads the .bin parts
   # from beside the .exe by their names, so only the .exe is given; nothing needs joining.
-  innoextract --gog -s -d "$X.new" "$GOG_EXE" || {
+  innoextract --gog -s --language "$GLANG_ID" -d "$X.new" "$GOG_EXE" || {
     rm -rf "$X.new"
     b="${GOG_EXE%.exe}"; missing=""; [ -f "$b-1.bin" ] || missing=" ($(basename "$b")-1.bin is not there)"
     echo "unpacking failed$missing: the installer's .bin parts have to be in the same folder as the .exe, with the"
