@@ -1535,6 +1535,13 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     __block int result = 0;
     v.onPlay = ^{ result = 1; [NSApp stopModal]; };
     v.onQuit = ^{ result = 0; [NSApp stopModal]; };
+    v.onSaves = ^{   /* the campaign's saves; with safe copies there, the folder that holds both Save and Save Backups */
+        NSString *s = saves_dir(data, [mode.choices[mode.index][@"value"] isEqualToString:@"loa"]), *up = s.stringByDeletingLastPathComponent;
+        [NSFileManager.defaultManager createDirectoryAtPath:s withIntermediateDirectories:YES attributes:nil error:nil];
+        BOOL kept = [NSFileManager.defaultManager fileExistsAtPath:[up stringByAppendingPathComponent:@"Save Backups"]];
+        [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:kept ? up : s]];
+    };
+    v.onFiles = ^{ [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@(game_dir)]]; };
     [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowWillCloseNotification object:w queue:nil usingBlock:^(NSNotification *n) { (void)n; [NSApp stopModal]; }];
     BOOL autoPlay = getenv("DS_LAUNCHER_PLAY") != NULL;                    /* tests: Play pressed at once, the window never shown */
     if (!autoPlay) { [NSApp activateIgnoringOtherApps:YES]; [w makeKeyAndOrderFront:nil]; }
