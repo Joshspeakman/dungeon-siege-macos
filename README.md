@@ -131,7 +131,7 @@ The game shows the language of the copy you give it. A translated copy has `Lang
 - **From GOG:** the offline installer is listed as English and holds all the languages. Choose one when you install the
   game on a PC or in GOG Galaxy, or give `install.sh` the installer with `--language fr` (`de`, `es`, `it`).
 - **Japanese** copies play in English: the app can't draw Japanese letters yet.
-- Item names are stored in a save when the item is made, so items in older saves keep the language they were made in.
+- Saves work in every language. A save made in English opens in French with French item names, spells, classes and journal, and the other way round. Your heroes keep the names you gave them. The save file itself changes only when you save again.
 
 ## Build from source
 

@@ -64,6 +64,12 @@ strings in that language, and reads the `[t:0x040c,n:text]` and `[t:0x040c,n:ui]
 folder of its archives, `Language.dsres`, for the rest. An English one, or one in a language outside code page 1252 (Japanese, Russian, Polish), is left
 unopened and the game uses its own English text. `DS_LANGUAGE_DLL=0` never opens it, `DS_LANGUAGE_DLL=1` opens any.
 
+Saves from another language (`runtime/win32/savelang.c`): the game stores translated names in its saves. When a save is
+loaded, each object's name, description and class is made again from its template and its enchantments by the engine's own
+functions, with word gender, and the journal's text is read again from the map. Only the installed language is needed, and
+only memory changes: the file is rewritten when the player saves. Heroes keep their names. `DS_SAVE_LANGUAGE=0` turns it
+off, `DS_SAVELANG_LOG=1` prints each change.
+
 View distance (`runtime/win32/hooks.c`, `DS_DRAW_DISTANCE=<percent>`): the native build's own SeeFar. A hook in the
 mood loader (x86 0x59000f; hooks are listed in `tools/lift.py` HOOKS and do nothing at default settings) scales every
 area's fog distances and gives it a world frustum of the game's default 45 x 60 m times the setting. 150% matches the
