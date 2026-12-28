@@ -8,7 +8,8 @@
  * for a new object, and needs only the text of the language installed: any language to any other, English included.
  * The journal's text is read again from the map's quests, as when a game starts.
  *
- * Only memory changes. The file keeps its text until the player saves again. A hero's name is the player's own, and is
+ * Only memory changes. The file keeps its text until the player saves again, and before the first change it is copied to
+ * "Save Backups" (w32_save_backup, files.c); if that fails, the save stays in the language it was made in. A hero's name is the player's own, and is
  * left alone. An enchantment that no longer exists (a mod taken out) leaves its item's name as it was.
  *
  * DS_SAVE_LANGUAGE=0 leaves everything as saved; DS_SAVELANG_LOG=1 prints what was changed.
@@ -59,11 +60,13 @@ static void show(const char *what, uint32_t from, const uint16_t *to, uint32_t n
     fprintf(stderr, "\"\n");
 }
 
+int w32_save_backup(void), w32_save_backup_failed(void);     /* files.c: the original is copied before the first change */
+
 /* ---- one object ---- */
 /* the shared string at `at` becomes the gpwstring at `now`, if it differs */
 static void set_shared(Ctx *c, const char *what, uint32_t at, uint32_t now)
 {
-    if (same(SHARED(at), G32(now))) return;
+    if (same(SHARED(at), G32(now)) || !w32_save_backup()) return;
     show(what, SHARED(at), (const uint16_t *)GP(G32(now) ? G32(now) : EMPTY_W), wlen(G32(now)));
     ext_thiscall(c, SHARED_SET, at, 1, &now);
 }
@@ -94,6 +97,9 @@ static void object_loaded(Ctx *c, uint32_t go)
     }
     c->esp -= 64; uint32_t base = c->esp, tmp = base + 8, out = base + 16, key = base + 24, word = base + 40;
     memset(GP(base), 0, 64);
+    uint32_t gl = wlen(G32(common + 0x1c)), was_gender = c->esp - ((2 * gl + 2 + 15) & ~15u); c->esp = was_gender;
+    if (gl) memcpy(GP(was_gender), GP(G32(common + 0x1c)), 2 * gl);
+    rt_w16(G_MEM, was_gender + 2 * gl, 0);
     if (known) {
         uint32_t e[2] = {EMPTY_W, 0}; ext_thiscall(c, WASSIGN, common + 0x1c, 2, e);    /* TEMPLATE_NAME sets it when there is one */
         ext_thiscall(c, TEMPLATE_NAME, common, 1, &base);
@@ -123,12 +129,15 @@ static void object_loaded(Ctx *c, uint32_t go)
     memcpy(GP(word), "description", 12); rt_w32(G_MEM, key + 4, word); rt_w32(G_MEM, key + 8, 0xffffffffu); rt_w32(G_MEM, tmp, 0);
     { uint32_t col = ext_thiscall(c, COLUMN_GET, key, 1, &record), a[3] = {tmp, col, 0};
       if (col) { ext_thiscall(c, WIDEN, 0, 3, a); set_shared(c, "description", common + 0x18, tmp); ext_thiscall(c, WFREE, tmp, 0, 0); } }
+    if (w32_save_backup_failed()) { uint32_t a[2] = {was_gender, gl}; ext_thiscall(c, WASSIGN, common + 0x1c, 2, a); }     /* all as saved */
     c->esp = esp;
 hero:
     if (actor && G32(RULES) && wlen(SHARED(actor + 0x44))) {
-        uint32_t was = SHARED(actor + 0x44), id = G32(go + 0x4c);      /* shared strings are never freed (one table) */
+        uint32_t held = G32(actor + 0x44), was = SHARED(actor + 0x44), id = G32(go + 0x4c);      /* shared strings are never freed (one table) */
         ext_thiscall(c, SET_CLASS, G32(RULES), 1, &id);
-        uint32_t now = SHARED(actor + 0x44); if (!same(was, now)) show("class", was, (const uint16_t *)GP(now ? now : EMPTY_W), wlen(now));
+        uint32_t now = SHARED(actor + 0x44);
+        if (!same(was, now) && !w32_save_backup()) rt_w32(G_MEM, actor + 0x44, held);
+        else if (!same(was, now)) show("class", was, (const uint16_t *)GP(now ? now : EMPTY_W), wlen(now));
     }
 }
 
@@ -150,7 +159,7 @@ static void put(Ctx *c, const char *what, uint32_t block, const char *key, uint3
     if (wlen(G32(raw))) {
         uint32_t t[2] = {now, G32(raw)}; ext_thiscall(c, TRANSLATE, 0, 2, t);
         uint32_t n = wlen(G32(now)), a[2] = {G32(now), n};
-        if (n && !same(G32(at), G32(now))) { show(what, G32(at), (const uint16_t *)GP(G32(now)), n); ext_thiscall(c, WASSIGN, at, 2, a); }
+        if (n && !same(G32(at), G32(now)) && w32_save_backup()) { show(what, G32(at), (const uint16_t *)GP(G32(now)), n); ext_thiscall(c, WASSIGN, at, 2, a); }
         ext_thiscall(c, WFREE, now, 0, 0);
     }
     ext_thiscall(c, WFREE, raw, 0, 0); c->esp = esp;
@@ -201,7 +210,8 @@ int savelang_override(Ctx *c, uint32_t addr)
     if (off || inside || !G32(ctx + PERSIST_RESTORE)) return 0;
     uint32_t ebx = c->ebx, esi = c->esi, edi = c->edi, ebp = c->ebp, r;
     inside = 1; r = ext_thiscall(c, addr, self, 1, &ctx);
-    if (addr == GO_XFER) object_loaded(c, self); else journal_loaded(c, self);
+    if (w32_save_backup_failed()) ;                        /* no safe copy of this save: it stays as it is */
+    else if (addr == GO_XFER) object_loaded(c, self); else journal_loaded(c, self);
     inside = 0;
     c->ebx = ebx; c->esi = esi; c->edi = edi; c->ebp = ebp; c->eax = r; c->esp += 4 + 4; return 1;
 }

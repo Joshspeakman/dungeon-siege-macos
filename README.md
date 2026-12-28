@@ -99,7 +99,7 @@ launch rebuilds it by itself.
 | The app | `/Applications/Dungeon Siege.app` (or wherever you dragged it) |
 | Your game, copied | `~/Games/Dungeon Siege/game-files` |
 | The built game code | `~/Games/Dungeon Siege/recomp` |
-| Saves and the game's settings | `~/Games/Dungeon Siege/drive_c/Users/player/Documents/Dungeon Siege` |
+| Saves and the game's settings | `~/Games/Dungeon Siege/drive_c/Users/player/Documents/Dungeon Siege` (`Save`, and `Save Backups` for [saves made in another language](#saves-made-in-another-language)) |
 | Mods, launch window settings, log, crash reports | `~/Games/Dungeon Siege` (`mods/`, `launcher.plist`, `DungeonSiegeNative.log`, `CrashReports/`) |
 
 **Legends of Aranna** with the downloaded app: put the expansion's archives from your own copy in
@@ -131,7 +131,25 @@ The game shows the language of the copy you give it. A translated copy has `Lang
 - **From GOG:** the offline installer is listed as English and holds all the languages. Choose one when you install the
   game on a PC or in GOG Galaxy, or give `install.sh` the installer with `--language fr` (`de`, `es`, `it`).
 - **Japanese** copies play in English: the app can't draw Japanese letters yet.
-- Saves work in every language. A save made in English opens in French with French item names, spells, classes and journal, and the other way round. Your heroes keep the names you gave them. The save file itself changes only when you save again.
+- Saves work in every language: see below.
+
+### Saves made in another language
+
+A save keeps its item names, spells, classes and journal in the language it was made in. When you load it in a game with
+another language, the app changes that text to the game's language, in any direction between English, French, German,
+Spanish and Italian. Your heroes keep the names you gave them.
+
+**Your original save is backed up first.** Before the first change, the app copies the save to a `Save Backups` folder
+next to the game's `Save` folder and checks the copy. If a copy can't be made (a full disk, for example), the save opens
+with its text unchanged. The file in `Save` changes only when you save over it in the game.
+
+To go back to a backup:
+
+1. Quit the game and press **Saves** in the launch window. It opens the folder that holds `Save` and `Save Backups`.
+2. In `Save Backups`, open the folder with the date and time the save was loaded.
+3. Copy the save from there into `Save`, and replace the file if Finder asks.
+
+The app never deletes backups. Delete the ones you don't need in Finder.
 
 ## Build from source
 

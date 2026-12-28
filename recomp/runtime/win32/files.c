@@ -61,9 +61,74 @@ static int copy_file(const char *from, const char *to)
     if (ferror(a)) ok = 0;
     fclose(a);
     if (fclose(b)) ok = 0;
-    if (!ok || rename(tmp, to)) { unlink(tmp); fprintf(stderr, "w32: copying %s into the overlay failed\n", from); return -1; }
+    if (!ok || rename(tmp, to)) { unlink(tmp); fprintf(stderr, "w32: copying %s failed\n", from); return -1; }
     return 0;
 }
+/* ---- a save's safe copy ----
+ * savelang.c changes the text of a save made in another language as it loads, and the player's next save may replace
+ * the file. So the file as it was is copied first, to "Save Backups/<date time>/<its name>" beside the game's Save
+ * folder, where the game doesn't list it. The copy is read back and compared; without a good copy the answer is 0 and
+ * the save's text is left alone. A file that already has the same copy there isn't copied again. */
+static char save_open[2048]; static int save_kept;      /* the save opened last for reading; 0 not asked, 1 kept, -1 not possible */
+static pthread_mutex_t save_lock = PTHREAD_MUTEX_INITIALIZER;
+static int is_save(const char *p)
+{
+    const char *e = strrchr(p, '.');
+    return e && (!strcasecmp(e, ".dssave") || !strcasecmp(e, ".dsqsave") || !strcasecmp(e, ".dsasave") || !strcasecmp(e, ".dsparty"));
+}
+static void save_opened(const char *p)
+{
+    if (!is_save(p)) return;
+    pthread_mutex_lock(&save_lock); snprintf(save_open, sizeof save_open, "%s", p); save_kept = 0; pthread_mutex_unlock(&save_lock);
+}
+static int same_file(const char *x, const char *y)
+{
+    FILE *a = fopen(x, "rb"), *b = fopen(y, "rb"); int same = a && b; char p[65536], q[65536]; size_t n, m;
+    while (same) { n = fread(p, 1, sizeof p, a); m = fread(q, 1, sizeof q, b); same = n == m && !memcmp(p, q, n) && !ferror(a) && !ferror(b); if (!n) break; }
+    if (a) fclose(a);
+    if (b) fclose(b);
+    return same;
+}
+static int keep_save(const char *save)
+{
+    const char *name = strrchr(save, '/'), *dir = name; struct stat st;
+    if (!name || stat(save, &st) || !S_ISREG(st.st_mode)) return 0;
+    while (dir > save && *--dir != '/') ;
+    if (dir == save) return 0;
+    char root[2048], to[4096]; int n = snprintf(root, sizeof root, "%.*s/Save Backups", (int)(dir - save), save);
+    if (n < 0 || (size_t)n >= sizeof root) return 0;
+    DIR *d = opendir(root); int have = 0;
+    for (struct dirent *e; d && !have && (e = readdir(d)); ) {
+        struct stat b; if (e->d_name[0] == '.') continue;
+        snprintf(to, sizeof to, "%s/%s%s", root, e->d_name, name);
+        have = !stat(to, &b) && b.st_size == st.st_size && same_file(save, to);
+    }
+    if (d) closedir(d);
+    if (have) return 1;
+    time_t t = time(0); struct tm tm; char when[40]; localtime_r(&t, &tm); strftime(when, sizeof when, "%Y-%m-%d %H.%M.%S", &tm);
+    mkdir(root, 0755);
+    for (int k = 1; ; k++) {                             /* a folder of its own: no copy ever replaces another */
+        if (k > 1) snprintf(to, sizeof to, "%s/%s (%d)", root, when, k); else snprintf(to, sizeof to, "%s/%s", root, when);
+        if (!mkdir(to, 0755)) break;
+        if (errno != EEXIST || k == 99) return 0;
+    }
+    size_t l = strlen(to); snprintf(to + l, sizeof to - l, "%s", name);
+    if (copy_file(save, to) || !same_file(save, to)) { unlink(to); to[l] = 0; rmdir(to); return 0; }
+    struct timespec ts[2] = {st.st_atimespec, st.st_mtimespec}; utimensat(AT_FDCWD, to, ts, 0);     /* its own date */
+    fprintf(stderr, "DungeonSiegeNative: this save was made in another language; the original is kept in %s\n", to);
+    return 1;
+}
+int w32_save_backup(void)
+{
+    pthread_mutex_lock(&save_lock);
+    if (!save_kept) {
+        save_kept = *save_open && keep_save(save_open) ? 1 : -1;
+        if (save_kept < 0) fprintf(stderr, "DungeonSiegeNative: no safe copy of this save could be made, so its text stays in the language it was saved in\n");
+    }
+    int ok = save_kept > 0; pthread_mutex_unlock(&save_lock); return ok;
+}
+int w32_save_backup_failed(void) { pthread_mutex_lock(&save_lock); int f = save_kept < 0; pthread_mutex_unlock(&save_lock); return f; }
+
 /* A game file the game deleted: its overlay copy is gone, and the copy below (expansion layer, game folder) would show
  * through again, so an empty marker ".wh.<name>" beside it in the overlay hides it. Making the file again (an overlay
  * copy) shows it; the marker is a host dotfile, which listings leave out. */
@@ -339,6 +404,7 @@ IMPL(kernel32, CreateFileA)
     int fd = open(p, of, 0644);
     if (fd < 0) { w32_set_last_error(c, errno == ENOENT ? 3 : 5); RET(0xffffffffu, 7); }
     File *f = calloc(1, sizeof *f); f->fd = fd; f->is_dir = isdir; snprintf(f->path, sizeof f->path, "%s", p);
+    if (!writes && !isdir) save_opened(p);
     w32_set_last_error(c, (exists && (disp == 2 || disp == 4)) ? 183 : 0);
     uint32_t h = h_new(H_FILE, f);
     if (getenv("W32_FILELOG")) fprintf(stderr, "w32: CreateFileA(%s) -> %x fd %d (%s)\n", GS(ARG(0)), h, fd, p);
