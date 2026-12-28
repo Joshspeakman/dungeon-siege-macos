@@ -345,6 +345,8 @@ void w32_crash_runtime_fault(Ctx *c, const char *what)
 }
 
 /* ---- the watchdog ---- */
+/* seconds since a sign of life at `t`; one newer than `now` (it came after the clock was read) is 0 seconds old */
+static double age(uint64_t now, uint64_t t) { return now > t ? (now - t) / 1e9 : 0; }
 static void *watchdog(void *arg)
 {
     (void)arg; w32_crash_thread("crash watchdog");
@@ -355,7 +357,7 @@ static void *watchdog(void *arg)
         if (limit <= 0) continue;
         uint64_t now = now_ns();
         int started = hb_count[0] > 0;
-        double frame_age = (now - hb[0]) / 1e9, pump_age = (now - hb[1]) / 1e9, ui_age = hb[2] ? (now - hb[2]) / 1e9 : 0;
+        double frame_age = age(now, hb[0]), pump_age = age(now, hb[1]), ui_age = hb[2] ? age(now, hb[2]) : 0;
         int stuck = started && frame_age > limit && pump_age > limit;
         if (stuck && !hang_since) {
             hang_since = hb[0] > hb[1] ? hb[0] : hb[1];            /* the last sign of life */
@@ -370,7 +372,7 @@ static void *watchdog(void *arg)
             fprintf(stderr, "DungeonSiegeNative: the game responded again after %.0f s\n", secs);
             hang_since = 0;
         }
-        double shown_age = hb[3] ? (now - hb[3]) / 1e9 : 0;     /* the game draws, but nothing reaches the screen */
+        double shown_age = hb[3] ? age(now, hb[3]) : 0;     /* the game draws, but nothing reaches the screen */
         static int shown_reported;
         if (started && frame_age < 2 && shown_age > limit && !shown_reported) {
             shown_reported = 1;
