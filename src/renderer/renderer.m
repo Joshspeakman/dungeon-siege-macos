@@ -68,6 +68,7 @@ static NSString *shader_source(void)
     return src;
 }
 
+static void pipelines_ahead(DSRRenderer *r);
 DSRRenderer *dsr_renderer_create(id<MTLDevice> dev)
 {
     DSRRenderer *r = calloc(1, sizeof *r); NSError *err = nil;
@@ -119,6 +120,7 @@ DSRRenderer *dsr_renderer_create(id<MTLDevice> dev)
         MTLTextureDescriptor *sd2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:256 height:256 mipmapped:NO];
         sd2.storageMode = MTLStorageModePrivate; sd2.usage = MTLTextureUsageShaderRead; r->scratch = [dev newTextureWithDescriptor:sd2]; uint32_t white = 0xffffffff;
         [r->dummy replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&white bytesPerRow:4]; }
+    pipelines_ahead(r);
     return r;
 }
 
@@ -288,16 +290,9 @@ static MTLCompareFunction cmpf(uint32_t f)
     switch (f) { case 1: return MTLCompareFunctionNever; case 2: return MTLCompareFunctionLess; case 3: return MTLCompareFunctionEqual; case 4: return MTLCompareFunctionLessEqual;
     case 5: return MTLCompareFunctionGreater; case 6: return MTLCompareFunctionNotEqual; case 7: return MTLCompareFunctionGreaterEqual; default: return MTLCompareFunctionAlways; }
 }
-static id<MTLRenderPipelineState> pipeline_for(DSRRenderer *r, uint32_t fvf, int has_depth)
+static id<MTLRenderPipelineState> pipeline_build(DSRRenderer *r, uint64_t key, int ahead)
 {
-    uint32_t blend = r->rs[27] ? 1 : 0, sb = blend ? r->rs[19] : 2, db = blend ? r->rs[20] : 1;
-    uint32_t atest = r->rs[15] ? 1 : 0;                                                       // D3DRS_ALPHATESTENABLE
-    uint64_t key = ((uint64_t)fvf << 32) | (blend << 16) | (sb << 8) | (db << 4) | atest << 2 | (uint64_t)has_depth << 1 | 1;   // never 0
-    if (key == r->pso_k[r->pso_last]) return r->pso_v[r->pso_last];                                         // same as the last draw
-    uint32_t h = (uint32_t)((key * 0x9e3779b97f4a7c15ull) >> 54);
-    while (r->pso_k[h] && r->pso_k[h] != key) h = (h + 1) & 1023;
-    if (r->pso_k[h]) { r->pso_last = h; return r->pso_v[h]; }
-    id<MTLRenderPipelineState> p;
+    uint32_t fvf = (uint32_t)(key >> 32), blend = (key >> 16) & 1, sb = (key >> 8) & 0xff, db = (key >> 4) & 0xf, atest = (key >> 2) & 1, has_depth = (key >> 1) & 1;
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new]; NSError *err = nil;
     d.vertexFunction = [r->lib newFunctionWithName:@"vs_main"];
     {   MTLFunctionConstantValues *fc = [MTLFunctionConstantValues new]; bool at = atest; [fc setConstantValue:&at type:MTLDataTypeBool atIndex:0];
@@ -320,10 +315,45 @@ static id<MTLRenderPipelineState> pipeline_for(DSRRenderer *r, uint32_t fvf, int
     if (!(fvf & 0x40) || !((fvf >> 8) & 0xf)) { v.layouts[2].stride = 16; v.layouts[2].stepFunction = MTLVertexStepFunctionConstant; v.layouts[2].stepRate = 0; }
     d.vertexDescriptor = v;
     double t0 = CACurrentMediaTime();
-    p = [r->dev newRenderPipelineStateWithDescriptor:d error:&err];
+    id<MTLRenderPipelineState> p = [r->dev newRenderPipelineStateWithDescriptor:d error:&err];
     if (!p) { fprintf(stderr, "pipeline fvf %x: %s\n", fvf, err.localizedDescription.UTF8String); return nil; }
-    static int psolog = -1; if (psolog < 0) psolog = getenv("DSR_PSOLOG") != 0;
-    if (psolog) fprintf(stderr, "dsr: new pipeline %#llx in %.1f ms (frame %d)\n", (unsigned long long)key, (CACurrentMediaTime() - t0) * 1000, dsr_frame);
+    if (getenv("DSR_PSOLOG")) fprintf(stderr, "dsr: new pipeline %#llx in %.1f ms (frame %d%s)\n", (unsigned long long)key, (CACurrentMediaTime() - t0) * 1000, dsr_frame, ahead ? ", ahead" : "");
+    return p;
+}
+static uint32_t pipeline_slot(DSRRenderer *r, uint64_t key)
+{
+    uint32_t h = (uint32_t)((key * 0x9e3779b97f4a7c15ull) >> 54);
+    while (r->pso_k[h] && r->pso_k[h] != key) h = (h + 1) & 1023;
+    return h;
+}
+/* The pipelines the game uses, built at launch. One that the system's shader cache doesn't hold (a new Mac, or the first
+ * run after an update with changed shaders) takes 16 to 32 ms to compile: in the middle of play that is a visible hitch.
+ * DSR_PSOLOG=1 lists any built later; those belong in this list. */
+static const uint64_t known_pipelines[] = {
+    0x14400000217, 0x14400010563, 0x14400010567, 0x14200000211, 0x14200000213, 0x14200000217, 0x14200010133, 0x14200010523,
+    0x14200010527, 0x14200010563, 0x14200010567,
+};
+static void pipelines_ahead(DSRRenderer *r)
+{
+    enum { N = sizeof known_pipelines / sizeof *known_pipelines };
+    __strong id<MTLRenderPipelineState> *built = (__strong id<MTLRenderPipelineState> *)calloc(N, sizeof *built);
+    if (!built) return;
+    dispatch_apply(N, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^(size_t k) { @autoreleasepool { built[k] = pipeline_build(r, known_pipelines[k], 1); } });
+    for (size_t k = 0; k < N; k++) {
+        if (built[k]) { uint32_t h = pipeline_slot(r, known_pipelines[k]); if (!r->pso_k[h]) { r->pso_k[h] = known_pipelines[k]; r->pso_v[h] = built[k]; r->pso_n++; } }
+        built[k] = nil;
+    }
+    free(built);
+}
+static id<MTLRenderPipelineState> pipeline_for(DSRRenderer *r, uint32_t fvf, int has_depth)
+{
+    uint32_t blend = r->rs[27] ? 1 : 0, sb = blend ? r->rs[19] : 2, db = blend ? r->rs[20] : 1;
+    uint32_t atest = r->rs[15] ? 1 : 0;                                                       // D3DRS_ALPHATESTENABLE
+    uint64_t key = ((uint64_t)fvf << 32) | (blend << 16) | (sb << 8) | (db << 4) | atest << 2 | (uint64_t)has_depth << 1 | 1;   // never 0
+    if (key == r->pso_k[r->pso_last]) return r->pso_v[r->pso_last];                                         // same as the last draw
+    uint32_t h = pipeline_slot(r, key);
+    if (r->pso_k[h]) { r->pso_last = h; return r->pso_v[h]; }
+    id<MTLRenderPipelineState> p = pipeline_build(r, key, 0); if (!p) return nil;
     if (r->pso_n < 768) { r->pso_k[h] = key; r->pso_v[h] = p; r->pso_n++; r->pso_last = h; }   // the game uses a few dozen
     return p;
 }

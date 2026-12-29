@@ -1,6 +1,7 @@
 #include "w32.h"
 #include "thread_state.h"
 #include <assert.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #include <setjmp.h>
 #include <unistd.h>
@@ -11,7 +12,10 @@ void w32_crash_thread_at(uint32_t x){(void)x;} void w32_crash_thread(const char 
 void w32_crash_wait_begin(int a,uint32_t b,uint32_t c){(void)a;(void)b;(void)c;} void w32_crash_wait_end(void){}
 void rt_unhandled(Ctx *c,uint32_t pc,const char *s){(void)c;(void)pc;fprintf(stderr,"%s\n",s);abort();}
 static atomic_uint entered,gate,stack_addr;
+/* every thread of the game runs in the main thread's scheduling class (threads.c, w32_thread_class) */
+static void class_check(void){qos_class_t q;int r;assert(!pthread_get_qos_class_np(pthread_self(),&q,&r));assert(q==QOS_CLASS_USER_INTERACTIVE&&r==0);}
 void rt_call(Ctx *c,uint32_t fn){
+ class_check();
  if(fn==2){stack_addr=rt_r32(G_MEM,c->fs_base+8);entered=1;while(!gate)usleep(1000);}
  uint32_t tls=rt_r32(G_MEM,c->fs_base+0x1000+8);
  assert(tls&&rt_r32(G_MEM,tls)==0x12345678&&rt_r32(G_MEM,tls+4)==0);
@@ -25,7 +29,7 @@ static uint32_t create(Ctx *c,uint32_t fn,uint32_t code,uint32_t flags){
  imp_kernel32_CreateThread(c);assert(c->eax);return c->eax;
 }
 static uint32_t result(Ctx *c,uint32_t h){c->esp=sp;rt_w32(G_MEM,sp+4,h);rt_w32(G_MEM,sp+8,sp+64);imp_kernel32_GetExitCodeThread(c);assert(c->eax);return rt_r32(G_MEM,sp+64);}
-static void service(Ctx *c,void *arg){(void)arg;stack_addr=rt_r32(G_MEM,c->fs_base+8);entered=1;}
+static void service(Ctx *c,void *arg){(void)arg;class_check();stack_addr=rt_r32(G_MEM,c->fs_base+8);entered=1;}
 int w32_spawn_service(void (*)(Ctx *,void *),void *);
 int main(void){
  G_MEM=mmap(0,1ull<<32,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON|MAP_NORESERVE,-1,0);assert(G_MEM!=MAP_FAILED);

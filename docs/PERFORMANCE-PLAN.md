@@ -43,8 +43,8 @@ and 6, about 85% with step 5. A flat 120 on an M1 Pro: about 50%, limited mostly
   skipped: render-command time about halved.
 - **Renderer GPU:** draws without alpha testing use a shader without `discard`, so hidden-surface removal works for
   them: GPU time -13% (3.15 -> 2.75 ms), peaks 5.7 -> 4.1 ms; images identical.
-- **Hitches:** pipeline compiles measured at 0.2 ms or less with the system shader cache: not a hitch source, so no
-  binary archive is needed.
+- **Hitches:** pipeline compiles measured at 0.2 ms or less when the system's shader cache holds them. One it doesn't
+  hold takes 16 to 32 ms (2026-12-29), so the game's eleven are built at launch, together, in about 36 ms.
 - **Game thread (step 6):** game-code CPU per frame in the forest benchmark ~6.0 -> ~3.4 ms:
   - the host's rounding mode follows the game's x87 rounding control (the game mostly rounds toward zero), which made
     the float rounding exact and removed per-operation corrections and library calls (`nextafterf`, `fesetround`);
@@ -54,6 +54,15 @@ and 6, about 85% with step 5. A flat 120 on an M1 Pro: about 50%, limited mostly
   Every change was checked: random-operation tests against the hardware, the instruction fuzzer, the differential
   check, and the multiplayer digest (still equal to the PC's). Next candidates: the rest of character skinning
   (`0x693f6f`, `0x695c99`, slerp `0x694970`), or keeping the x87 stack in registers in the lifter.
+- **Hitches in play (2026-12-29, four saves, 1728x1117 at 120 fps, M1 Pro):** `DS_HITCHLOG=<file>,<ms>` samples the game
+  thread and explains each long frame (`tools/hitches.py` sums it up).
+  - The main thread waits for the sound library's lock each time a 3D sound moves. Its holder ran in the ordinary
+    scheduling class, below the main thread's, and was put aside while holding it: 3 to 21 ms at a time, 70 ms once with three
+    games running. All of the game's threads now have the main thread's class. Old and new build side by side with ten
+    busy processes, two runs: 7 waits of 3 ms or more and longest frames of 31 and 33 ms before; none, 8 and 17 ms after.
+  - Pipelines compiled in the middle of play: see above.
+  - The campaign's region lists are compiled files and cost 1 to 2 ms at a crossing. The benchmark map's list is parsed from
+    text there, which is its 200 ms stall below.
 - **Benchmark hitches (2026-10-06, GPG's benchmark demo, 1728x1117 uncapped, M1 Pro):** two kinds, both in the game
   thread (the GPU stays at 2-5 ms per frame throughout):
   - *One-off stalls* when the demo reaches new ground (about 35 s in: 170-280 ms; smaller ones at 129, 142 and

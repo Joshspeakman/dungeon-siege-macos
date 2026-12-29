@@ -10,6 +10,11 @@ extern __thread jmp_buf *fault_jmp; extern __thread uint32_t fault_pc; extern __
 static __thread jmp_buf *thread_exit_jmp; static __thread uint32_t thread_exit_code;
 
 typedef struct Start { Ctx c; uint32_t fn; ThreadObj *t; } Start;
+/* Every thread of the game runs in the main thread's scheduling class. A new thread gets the ordinary class by default, and
+ * macOS then prefers other work to it: the sound thread was put aside for up to 70 ms while it held the lock the main thread
+ * waits for (AIL_set_3D_position), and the picture stood still that long. On Windows these threads have the main thread's
+ * priority, or a higher one. */
+static void w32_thread_class(pthread_attr_t *a) { pthread_attr_set_qos_class_np(a, QOS_CLASS_USER_INTERACTIVE, 0); }
 static void *thread_main(void *arg)
 {
     Start *st = arg; ThreadObj *t = st->t;
@@ -53,7 +58,7 @@ IMPL(kernel32, CreateThread)
     if (tidp) rt_w32(G_MEM, tidp, t->tid);
     if (!w32_deterministic) {
         pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 64u << 20);
-        pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); w32_thread_class(&a);
         /* A short-lived worker can finish before pthread_create returns. The
          * caller's handle keeps t alive; no post-start access to st is allowed. */
         int err = pthread_create(&t->pt, &a, thread_main, st); pthread_attr_destroy(&a);
@@ -111,7 +116,7 @@ int w32_spawn_service(void (*fn)(Ctx *, void *), void *arg)
     s->fn = fn; s->arg = arg;
     s->c.fs_base = teb; s->c.fcw = 0x027f; s->c.f.eflags = 0x202; s->c.esp = lo + size - 64;
     pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 64u << 20);
-    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); w32_thread_class(&a);
     pthread_t t; int err = pthread_create(&t, &a, svc_main, s); pthread_attr_destroy(&a);
     if (err) { free(s); w32_thread_finish(teb, 8); return -1; }
     return 0;
