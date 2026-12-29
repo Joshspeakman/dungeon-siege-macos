@@ -1106,7 +1106,7 @@ static void apply(NSString *res, NSString *dist, NSString *fps, NSString *mode, 
  * background, each time it opens) whether that branch moved past the commit the app was built from. */
 enum { UPD_NONE, UPD_CHECKING, UPD_CURRENT, UPD_AVAILABLE, UPD_ERROR };
 static void on_main(dispatch_block_t b) { CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, b); CFRunLoopWakeUp(CFRunLoopGetMain()); }
-static NSString *short_commit(NSString *c) { return c.length > 7 ? [c substringToIndex:7] : (c ?: @""); }
+static NSString *short_commit(NSString *c) { return c.length >= 40 ? [c substringToIndex:7] : (c ?: @""); }   /* a release's tag stays whole: beta-7.1 */
 static NSString *update_check(NSString *updater)   /* the newest commit of the branch on GitHub; nil if it can't be reached */
 {
     NSTask *t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"/bin/bash"]; t.arguments = @[updater, @"--check"];

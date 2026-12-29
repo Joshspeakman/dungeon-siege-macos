@@ -48,6 +48,8 @@ int main(void)
         prefs_set(p, @{@"eax_enabled": @"true"}); CHECK([prefs_get(p, @"eax_enabled") isEqualToString:@"true"]);
         prefs_set(p, @{@"eax_enabled": @"false"}); CHECK([prefs_get(p, @"eax_enabled") isEqualToString:@"false"]);
         [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
+        /* the Updates row: a release's tag is shown whole, a commit shortened */
+        CHECK([short_commit(@"beta-7.1") isEqualToString:@"beta-7.1"] && [short_commit(@"0123456789abcdef0123456789abcdef01234567") isEqualToString:@"0123456"]);
         printf(fails ? "launcher_prefs_test: %d failed\n" : "launcher_prefs_test: all passed\n", fails);
     }
     return fails != 0;
