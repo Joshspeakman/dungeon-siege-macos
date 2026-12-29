@@ -14,8 +14,12 @@
 __thread Ctx *w32_cur_ctx;                     /* the guest context of this thread (set by thread entry points) */
 static __thread uint32_t exc_stack;            /* per-thread guest stack for running exception handlers */
 static __thread int exc_depth;
+typedef struct ExcSeen { uint32_t code, addr, info[2]; uint64_t pc; } ExcSeen;
+static __thread ExcSeen in_progress[8], unwound;   /* the exception at each depth; the one a handler is unwinding for */
+enum { EXC_STACK = 0x40000, EXC_SLICE = 0x9000 };
 int w32_protect_memory;
 extern uint32_t w32_unhandled_filter(void);
+__thread W32Fault *w32_fault;
 
 enum { EXCEPTION_ACCESS_VIOLATION = 0xC0000005u, EH_UNWINDING = 2 };
 static const char *where(uint32_t code) { return code == EXCEPTION_ACCESS_VIOLATION ? "access violation" : "exception"; }
@@ -39,8 +43,8 @@ static uint32_t build(Ctx *c, uint32_t sp, uint32_t code, uint32_t flags, uint32
 }
 static uint32_t ensure_exc_stack(void)
 {
-    if (!exc_stack) exc_stack = vm_alloc(0, 0x40000, 0x3000, 4);
-    return exc_stack + 0x40000 - 64 - (uint32_t)exc_depth * 0x9000;   /* nested exceptions get their own slice */
+    if (!exc_stack) exc_stack = vm_alloc(0, EXC_STACK, 0x3000, 4);
+    return exc_stack + EXC_STACK - 64 - (uint32_t)exc_depth * EXC_SLICE;   /* nested exceptions get their own slice */
 }
 /* Returns 1 if execution may continue (a handler returned ExceptionContinueExecution or the top-level filter
  * returned EXCEPTION_CONTINUE_EXECUTION). */
@@ -48,6 +52,7 @@ int w32_dispatch(Ctx *c, uint32_t code, uint32_t flags, uint32_t addr, int n, co
 {
     if (exc_depth >= 6) { fprintf(stderr, "recomp: nested exceptions too deep (%s at %08x)\n", where(code), n > 1 ? info[1] : addr); return 0; }
     uint32_t sp = ensure_exc_stack(); exc_depth++;
+    in_progress[exc_depth] = (ExcSeen){code, addr, {n > 0 ? info[0] : 0, n > 1 ? info[1] : 0}, code == EXCEPTION_ACCESS_VIOLATION && w32_fault && w32_fault->depth == exc_depth ? w32_fault->pc : 0};
     static int seh_log = -1; if (seh_log < 0) seh_log = getenv("W32_SEHLOG") != 0;
     if (seh_log) fprintf(stderr, "recomp: dispatch %08x at %08x info %08x %08x (thread %x, depth %d)\n", code, addr, n > 0 ? info[0] : 0, n > 1 ? info[1] : 0, w32_tid(c), exc_depth);
     uint32_t rec, cx, ptrs = build(c, sp, code, flags, addr, n, info, &rec, &cx);
@@ -85,12 +90,11 @@ static int lifted_code(void *p)
     if (!(a & 3)) atomic_store_explicit(&cache[k], a | (uintptr_t)ours, memory_order_relaxed);   /* arm64 instructions: 4-byte aligned */
     return ours;
 }
-__thread W32Fault *w32_fault;
 void w32_fault_state(W32Fault *f, void *uc, void *addr)
 {
     struct __darwin_ucontext *u = uc; const struct __darwin_arm_thread_state64 *s = &u->uc_mcontext->__ss;
     memcpy(f->x, s->__x, sizeof f->x); f->fp = s->__fp; f->lr = s->__lr; f->sp = s->__sp; f->pc = s->__pc;
-    f->addr = (uint64_t)addr; f->ga = 0; f->guest = 0; f->write = (int)(u->uc_mcontext->__es.__esr >> 6) & 1; f->prev = w32_fault;
+    f->addr = (uint64_t)addr; f->ga = 0; f->guest = 0; f->write = (int)(u->uc_mcontext->__es.__esr >> 6) & 1; f->prev = w32_fault; f->depth = exc_depth + 1;
 }
 static void on_fault(int sig, siginfo_t *si, void *uc)
 {
@@ -160,21 +164,34 @@ IMPL(kernel32, RtlUnwind)
 {
     uint32_t target = ARG(0), recp = ARG(2), sp = ensure_exc_stack();
     uint32_t rec = recp ? recp : sp - 0x100;
+    ExcSeen cause = in_progress[exc_depth > 0 && exc_depth < 8 ? exc_depth : 0];    /* ([0] stays empty: no exception in progress) */
     if (!recp) { memset(GP(rec), 0, 80); rt_w32(G_MEM, rec, 0xC0000027u); }
     rt_w32(G_MEM, rec + 4, rt_r32(G_MEM, rec + 4) | EH_UNWINDING);
     Ctx h = *c; exc_depth++;
+    if (exc_depth < 8) in_progress[exc_depth] = (ExcSeen){0};                       /* the handlers called here run for no exception of their own */
     for (uint32_t frame = rt_r32(G_MEM, c->fs_base); frame && frame != 0xffffffffu && frame != target; ) {
         uint32_t next = rt_r32(G_MEM, frame), a[4] = {rec, frame, 0, 0};
         h.esp = sp - 0x200;
         w32_callback(&h, rt_r32(G_MEM, frame + 4), 4, a);
         frame = next; rt_w32(G_MEM, c->fs_base, frame);
     }
-    exc_depth--;
+    exc_depth--; unwound = cause;                                                   /* after the loop: a handler in it may have swallowed one too */
     c->eax = ARG(3); c->esp += 4 + 16;
 }
 
-/* an exception was handled by an __except block further up: the dispatch in progress is abandoned */
-void w32_seh_abandon(void) { exc_depth = 0; w32_fault = NULL; }
+/* An exception was handled by an __except block further up, whose function put its frame at `frame`: the game
+ * goes on at `target`, and the dispatches begun since then are abandoned. Those that block itself runs under stay: a
+ * handler runs on the exception stack, in the slice of its depth. */
+void w32_seh_abandon(uint32_t frame, uint32_t target)
+{
+    uint32_t top = exc_stack + EXC_STACK - 64;
+    exc_depth = exc_stack && frame >= exc_stack && frame < top ? (int)((top - frame) / EXC_SLICE) + 1 : 0;
+    while (w32_fault && w32_fault->depth > exc_depth) w32_fault = w32_fault->prev;
+    if (!unwound.code) return;
+    ExcSeen e = unwound; unwound.code = 0;
+    void w32_crash_swallowed(uint32_t code, uint32_t addr, const uint32_t *info, uint64_t pc, uint32_t target, int depth);
+    w32_crash_swallowed(e.code, e.addr, e.info, e.pc, target, exc_depth);
+}
 
 /* CPU exceptions raised by recompiled code (illegal instruction, int n, int3): dispatched like hardware exceptions */
 int w32_raise_cpu_exception(Ctx *c, uint32_t pc, uint32_t code)

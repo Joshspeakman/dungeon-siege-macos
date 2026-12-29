@@ -96,7 +96,7 @@ void rt_seh_pop(RtSehPad *p)
 {
     for (RtSehPad **q = &seh_pads; *q; q = &(*q)->next) if (*q == p) { *q = p->next; return; }
 }
-__attribute__((weak)) void w32_seh_abandon(void) {}
+__attribute__((weak)) void w32_seh_abandon(uint32_t frame, uint32_t target) { (void)frame; (void)target; }
 void rt_call(Ctx *c, uint32_t t)
 {
     for (RtSehPad *p = seh_pads; p; p = p->next)              /* control transfer to an __except block? */
@@ -104,7 +104,7 @@ void rt_call(Ctx *c, uint32_t t)
             Ctx *dst = p->c;
             if (dst != c) { uint32_t fs = dst->fs_base; *dst = *c; dst->fs_base = fs; }   /* registers as the dispatcher left them */
             p->target = t; seh_pads = p;                      /* frames above the target are gone */
-            w32_seh_abandon();
+            w32_seh_abandon(p->frame, t);
             _longjmp(p->jb, 1);
         }
     if (t >= RT_IMPORT_BASE) { rt_import(c, (t - RT_IMPORT_BASE) / 16); return; }

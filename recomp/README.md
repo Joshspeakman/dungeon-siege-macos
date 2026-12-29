@@ -85,11 +85,12 @@ macOS UI thread stalls for 10 s. Hang reports are written while the game is stil
 force-quit) and renamed `hang-recovered-*` if it continues. A report has the reason and x86 location, the code
 that failed (`FAILED CODE`: the instruction, its callers, the processor's registers and the instructions around it, taken
 before the game's own exception handler runs), the game's registers and stack, every thread's stack (recompiled functions are `f_<x86 address>`), what each thread waits for
-(handles, critical sections and their owners), each thread's last 32 Windows calls, the Mac and settings, and the end
+(handles, critical sections and their owners), each thread's last 32 Windows calls, each lock held and the code that
+took its first 12 levels, the errors the game's own handlers caught and carried on from, the Mac and settings, and the end
 of the log. After a crash the app offers the report; a report from a session that ended badly is offered at the next
 launch. Ctrl-T (`kill -INFO <pid>`) writes a snapshot report. `tools/symbolize-report.py <report>` maps its host
 addresses onto exact x86 instructions (needs the build's object files). Test mode only:
-`DS_CRASHTEST=fault|heap|hang|stall|abort|hostcrash|uihang@<seconds>` exercises each path
+`DS_CRASHTEST=fault|heap|hang|lock|stall|abort|hostcrash|uihang@<seconds>` exercises each path
 (`heap`: the game's own free meets a damaged heap record). What the player sees, saves and sends is `host/crash_log.m`'s
 text, with personal details taken out; `crash-relay/` is the service Send report posts to.
 
@@ -140,7 +141,7 @@ game with "indirect call to unknown code in <image>"; `W32_MILES=native` avoids 
 
 ## Verification
 
-`recomp/tests/runtime_regressions.sh` runs no-game macOS checks for host critical sections and the Metal upload
+`recomp/tests/runtime_regressions.sh` runs no-game macOS checks for host critical sections, freeze reports and the Metal upload
 ring. A deleted hash-table entry previously hid a still-live colliding mutex; lookup now continues past deleted
 slots before reusing them, and deletion/reuse hold the table lock. ASAN/UBSAN and TSan cover collisions, recursive
 ownership, a full 4,096-entry table and concurrent churn. The Metal test verifies oversized allocation, full-draw

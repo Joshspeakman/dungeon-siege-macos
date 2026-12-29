@@ -47,7 +47,9 @@ int main(void)
             "THREADS (the one that failed or is stuck is usually the game main thread)\n  [macOS UI thread]\n    running\n      mach_msg+0x18\n"
             "  [game main thread]\n    Windows thread id 0x100 (this thread wrote the report)\n    running\n"
             "      f_0040a000                    game code: function 0040a000 (Game.exe)\n      f_00401000                    game code: function 00401000 (Game.exe)\n"
-            "    last Windows calls (oldest first):\n      Sleep x3\n\nLOADED GAME CODE\n  00400000  Game.exe\n\nHOST ADDRESSES (load address 0x1, slide 0)\n  failed code: 0x10 0x20\n\n"
+            "    last Windows calls (oldest first):\n      Sleep x3\n\n"
+            "LOCKS HELD (and the code that took each level, outermost first)\n  critical section 0262e648: held 555 deep by Windows thread 0x100\n    1: x86 00443c1f (Game.exe, in function 00443c18 +0x7), frame 12; maybe from 00584f56\n    (and 11 more the same, frames 13 to 23)\n    (levels above 12 not recorded)\n\n"
+            "ERRORS SWALLOWED (caught by the game's own handlers, which carried on)\n  error c0000005 in f_00405000+0x10 (game code: function 00405000, Game.exe); 2 times, frames 3 to 9, game main thread\n    carried on at x86 00406e2d; the last was a read of x86 address 01300000; critical section 0262e648 was held (2 deep)\n\nLOADED GAME CODE\n  00400000  Game.exe\n\nHOST ADDRESSES (load address 0x1, slide 0)\n  failed code: 0x10 0x20\n\n"
             "LOG (end of %@/Games/T/t.log)\nopened %@/Games/T/save by %@\nlast line\n",
             home, home, home, me];
         full = [full stringByReplacingOccurrencesOfString:@"  where: x86 0040a0b0 (Game.exe, in function 0040a000 +0xb0)\n"
@@ -55,6 +57,8 @@ int main(void)
         full = [full stringByReplacingOccurrencesOfString:@"/Games/T/t.log\n\nFAILED" withString:@"/Games/T/t.log DS_COMPUTERNAME=MIRA DS_USERNAME=Mira DS_ARGS=ip=1 DS_MODS=a b.dsres,c.dsres DS_EXPANSION=1\n\nFAILED"];
         NSArray *both = crashlog_report(@"abc1234", @"resolution 1920x1080", @"Test Game stopped unexpectedly.", full, nil, nil);
         NSString *text = both[0], *start = both[1];
+        CHECK([text containsString:@"  critical section 0262e648: held 555 deep by Windows thread 0x100\n    1: x86 00443c1f (Game.exe, in function 00443c18 +0x7), frame 12; maybe from 00584f56"]);
+        CHECK([text containsString:@"  error c0000005 in f_00405000+0x10 (game code: function 00405000, Game.exe); 2 times, frames 3 to 9, game main thread\n    carried on at x86 00406e2d; the last was a read of x86 address 01300000; critical section 0262e648 was held (2 deep)"]);
         CHECK(![text containsString:home] && ![text containsString:[@"/Users/" stringByAppendingString:me]]);
         CHECK(me.length < 3 || [text rangeOfString:crashlog_word(me) options:NSRegularExpressionSearch].location == NSNotFound);
         for (NSString *no in @[@"DS_LOG_FILE", @"DS_COMPUTERNAME", @"DS_USERNAME", @"MIRA", @"Mira", @"DS_ARGS", @"PST"]) CHECK(![text containsString:no]);

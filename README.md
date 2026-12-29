@@ -294,7 +294,8 @@ Built from source: delete `~/Applications/Dungeon Siege Native.app` (and `Dungeo
 - **The Dungeon Siege Benchmark** as a launcher option and tuning tool ([docs/BENCHMARK.md](docs/BENCHMARK.md)).
 - **The game's own sound and video** (Miles, Bink), recompiled from your game folder as well and playing through Core
   Audio.
-- **Crash and freeze reports** in `~/Games/DungeonSiegeNative/CrashReports`.
+- **Crash and freeze reports** in `~/Games/DungeonSiegeNative/CrashReports`. A report also names the code that holds each
+  lock and lists errors the game caught and carried on from.
 - **Backups:** `--save-collection` and `--collection` keep a whole setup (game, expansion, mods, saves, settings) in
   one folder and restore it with one command.
 

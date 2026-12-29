@@ -433,7 +433,7 @@ M(s_BltFast, 6) ME(DSurface, O_SURF)
     RET(DD_OK, 6);
 END
 /* flip / present */
-/* test mode only (DS_TEST=1): DS_CRASHTEST=fault|heap|hang|stall|abort|hostcrash@<seconds> (uihang: host) exercises the crash reports */
+/* test mode only (DS_TEST=1): DS_CRASHTEST=fault|heap|hang|lock|stall|abort|hostcrash@<seconds> (uihang: host) exercises the crash reports */
 static void crash_test(Ctx *c)
 {
     static int armed = -1; static double at; static char kind[16]; static uint64_t t0;
@@ -449,7 +449,11 @@ static void crash_test(Ctx *c)
         rt_w16(G_MEM, b, 0x12); rt_w16(G_MEM, b + 0x10, 0x10); t.ecx = b + 2; t.edx = 0; t.esp -= 0x100; rt_w32(G_MEM, t.esp, 0);
         rt_call(&t, 0x405100);
     }
-    if (!strcmp(kind, "hang")) { fprintf(stderr, "crash test: game main thread stops\n"); for (;;) sleep(60); }
+    if (!strcmp(kind, "lock")) {   /* a lock taken again and again and never let go, through the game's own small function (x86 00443c18), then a stop */
+        uint32_t cs = vm_alloc(0, 0x1000, 0x3000, 4); Ctx t = *c; rt_w32(G_MEM, cs + 4, 0xffffffffu);
+        for (int k = 0; k < 20; k++) { t.esp -= 0x20; rt_w32(G_MEM, t.esp, 0x443c1f); t.ecx = cs; rt_call(&t, 0x443c18); }
+    }
+    if (!strcmp(kind, "hang") || !strcmp(kind, "lock")) { fprintf(stderr, "crash test: game main thread stops\n"); for (;;) sleep(60); }
     if (!strcmp(kind, "stall")) { fprintf(stderr, "crash test: game main thread pauses 10 s\n"); uint64_t e = now_us() + 10000000; while (now_us() < e) usleep(100000); }
     if (!strcmp(kind, "abort")) abort();
     if (!strcmp(kind, "hostcrash")) { volatile int *p = (int *)(uintptr_t)8; *p = 1; }

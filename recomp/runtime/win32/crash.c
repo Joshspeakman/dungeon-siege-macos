@@ -8,7 +8,7 @@
  *     macOS UI thread stalls for 10 s. Hang reports are written while the game is still stuck, so they exist even if
  *     the user force-quits; if the game recovers, the file is renamed hang-recovered-*.
  * Each report names the reason, the code that failed and the processor's registers there, the x86 location, every thread's stack (recompiled functions are f_<x86 address>),
- * locks and waits, recent Windows calls, the Mac, the settings and the end of the log. */
+ * locks and waits, who holds each lock and since when, the errors the game swallowed, recent Windows calls, the Mac, the settings and the end of the log. */
 #include "w32.h"
 #include <execinfo.h>
 #include <signal.h>
@@ -36,6 +36,7 @@ extern __thread Ctx *w32_cur_ctx;
 static pthread_key_t tkey;
 static char report_dir[1100], log_path[1100], build_id[64], last_report[1300];
 static int inited; static volatile int writing; static volatile uint64_t last_written;
+volatile uint32_t w32_frame_no;                            /* frames presented, for the lock and error records */
 static volatile uint64_t hb[4], hb_count[4], t_start;      /* heartbeats: 0 frame, 1 message pump, 2 macOS UI, 3 shown on screen */
 
 static uint64_t now_ns(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }   /* stops while the Mac sleeps */
@@ -72,7 +73,32 @@ void w32_crash_record_call(uint32_t index) { ThreadInfo *t = w32_ti; if (t) t->r
 void w32_crash_heartbeat(int which)
 {
     if (which == 1 && !is_game_main) return;                  /* responsiveness = the game's main (window) thread */
-    hb[which] = now_ns(); hb_count[which]++;
+    hb[which] = now_ns(); hb_count[which]++; if (!which) w32_frame_no++;
+}
+
+/* ---- errors the game's own code swallowed: caught by one of its handlers, which carried on ---- */
+typedef struct Swallowed { uint32_t code, addr, info[2], target, lock, depth, first, last; int count, nested; uint64_t pc; char thread[48]; } Swallowed;
+static Swallowed swallowed[24]; static int nswallowed, swallowed_dropped; static pthread_mutex_t swlock = PTHREAD_MUTEX_INITIALIZER;
+int w32_lock_held(int *at, uint32_t tid, uint32_t *addr, uint32_t *owner, uint32_t *depth), w32_lock_site(int at, uint32_t level, uint32_t site[5]);
+uint32_t w32_tid(Ctx *);
+void w32_crash_swallowed(uint32_t code, uint32_t addr, const uint32_t *info, uint64_t pc, uint32_t target, int nested)
+{
+    if (code == 0x406d1388u) return;                          /* how a program names a thread for its debugger */
+    uint32_t lock = 0, depth = 0, a, o, d; const char *th = w32_ti ? w32_ti->name : "?";
+    for (int at = 0; w32_cur_ctx && w32_lock_held(&at, w32_tid(w32_cur_ctx), &a, &o, &d); ) if (d > depth) { lock = a; depth = d; }   /* the lock this thread holds deepest */
+    pthread_mutex_lock(&swlock);
+    Swallowed *s = 0, *oldest = swallowed;
+    for (int k = 0; k < nswallowed && !s; k++) {
+        Swallowed *e = &swallowed[k]; if (e->last < oldest->last) oldest = e;
+        if (e->code == code && e->addr == addr && e->pc == pc && e->target == target && e->lock == lock && !strcmp(e->thread, th)) s = e;
+    }
+    if (!s) {                                                 /* full: the one not seen for longest makes room */
+        if (nswallowed < 24) s = &swallowed[nswallowed]; else { s = oldest; swallowed_dropped += s->count; }
+        *s = (Swallowed){.code = code, .addr = addr, .target = target, .lock = lock, .pc = pc, .first = w32_frame_no};
+        snprintf(s->thread, sizeof s->thread, "%s", th); if (nswallowed < 24) nswallowed++;
+    }
+    s->count++; s->last = w32_frame_no; s->info[0] = info[0]; s->info[1] = info[1]; s->nested += nested > 0; if (depth > s->depth) s->depth = depth;
+    pthread_mutex_unlock(&swlock);
 }
 
 /* ---- safe reads of guest memory (it may be protected) ---- */
@@ -200,6 +226,50 @@ static void write_wait(int fd, ThreadInfo *t, uint64_t now)
     default: dprintf(fd, "    running\n");
     }
 }
+/* does the word look like the address after a call? (safe: guest code may be unreadable) */
+static int after_call(uint32_t v)
+{
+    uint8_t b[6]; uint32_t f = image_of(v) ? nearest_fn(v) : 0;
+    if (!f || v == f || v - f > 0x4000) return 0;
+    return !safe_read(G_MEM + v - 6, b, 6) || b[1] == 0xe8 || b[0] == 0xff || b[3] == 0xff || b[4] == 0xff;
+}
+static void write_locks(int fd)
+{
+    uint32_t a, o, d; int at = 0, n = 0;
+    while (w32_lock_held(&at, 0, &a, &o, &d)) {
+        if (!n++) dprintf(fd, "\nLOCKS HELD (and the code that took each level, outermost first)\n");
+        if (n > 16) { dprintf(fd, "  (more not listed)\n"); break; }
+        dprintf(fd, "  critical section %08x: held %u deep by Windows thread %#x\n", a, d, o);
+        uint32_t s[5], k = 0, pret = 0, pfrom = 0, same = 0, f0 = 0, f1 = 0;
+        for (; k < d && w32_lock_site(at, k, s); k++) {       /* levels taken by the same code are folded, with the frames they span */
+            uint32_t from = after_call(s[1]) ? s[1] : 0;      /* the word a wrapper function's own return address would be in */
+            if (k && s[0] == pret && from == pfrom) { if (!same++) f0 = s[4]; f1 = s[4]; continue; }
+            if (same) dprintf(fd, "    (and %u more the same, frames %u to %u)\n", same, f0, f1);
+            same = 0; pret = s[0]; pfrom = from;
+            char g[160]; describe_guest(g, sizeof g, s[0]); dprintf(fd, "    %u: %s, frame %u", k + 1, g, s[4]);
+            const char *lead = "; maybe from"; for (int j = 1; j < 4; j++) if (after_call(s[j])) { dprintf(fd, "%s %08x", lead, s[j]); lead = ","; }
+            dprintf(fd, "\n");
+        }
+        if (same) dprintf(fd, "    (and %u more the same, frames %u to %u)\n", same, f0, f1);
+        if (k < d) dprintf(fd, "    (levels above %u not recorded)\n", k);
+    }
+}
+static void write_swallowed(int fd)
+{
+    int n = nswallowed; if (!n) return;
+    dprintf(fd, "\nERRORS SWALLOWED (caught by the game's own handlers, which carried on)\n");
+    for (int k = 0; k < n; k++) {
+        const Swallowed *s = &swallowed[k]; char d[256];
+        if (s->pc) describe_host(d, sizeof d, s->pc); else describe_guest(d, sizeof d, s->addr);
+        dprintf(fd, "  error %08x in %s; %d time%s, frames %u to %u, %s\n", s->code, d, s->count, s->count == 1 ? "" : "s", s->first, s->last, s->thread);
+        dprintf(fd, "    carried on at x86 %08x", s->target);
+        if (s->pc) dprintf(fd, "; %s %s of x86 address %08x", s->count == 1 ? "it was a" : "the last was a", s->info[0] ? "write" : "read", s->info[1]);
+        if (s->nested) dprintf(fd, "; %d inside the handler of another error", s->nested);
+        if (s->lock) dprintf(fd, "; critical section %08x was held (%u deep)", s->lock, s->depth);
+        dprintf(fd, "\n");
+    }
+    if (swallowed_dropped) dprintf(fd, "  (%d earlier ones not listed)\n", swallowed_dropped);
+}
 static void write_calls(int fd, ThreadInfo *t)
 {
     uint32_t end = t->rpos, n = end < 32 ? end : 32; if (!n) return;   /* a snapshot: the thread may still be running */
@@ -272,7 +342,6 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
     }
 
     dprintf(fd, "THREADS (the one that failed or is stuck is usually the game main thread)\n");
-    uint32_t w32_tid(Ctx *);
     for (int k = 0; k < 256; k++) {
         ThreadInfo *t = &threads[k]; if (!t->used) continue;
         Ctx *tc = t->ctxp ? *t->ctxp : 0; uint32_t tid = 0;
@@ -283,6 +352,8 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
         write_stack(fd, t);
         write_calls(fd, t);
     }
+    write_locks(fd);
+    write_swallowed(fd);
     dprintf(fd, "\nLOADED GAME CODE\n");
     for (unsigned k = 0; k < rt_images_n; k++) dprintf(fd, "  %08x  %s\n", rt_images[k].base, *rt_images[k].name ? rt_images[k].name : "DungeonSiege.exe");
 

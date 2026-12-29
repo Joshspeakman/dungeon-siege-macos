@@ -254,15 +254,33 @@ IMPL(kernel32, EnterCriticalSection)
     uint32_t p = ARG(0); CS *s = cs_find(p, 1);
     void w32_crash_wait_begin(int, uint32_t, uint32_t), w32_crash_wait_end(void);
     if (pthread_mutex_trylock(&s->m)) { w32_crash_wait_begin(2, p, 0xffffffffu); pthread_mutex_lock(&s->m); w32_crash_wait_end(); }
-    rt_w32(G_MEM, p + 8, rt_r32(G_MEM, p + 8) + 1); rt_w32(G_MEM, p + 12, w32_tid(c));
+    uint32_t tid = w32_tid(c); extern volatile uint32_t w32_frame_no;
+    rt_w32(G_MEM, p + 8, rt_r32(G_MEM, p + 8) + 1); rt_w32(G_MEM, p + 12, tid);
+    cs_entered(s, tid, (const uint32_t *)GP(c->esp), w32_frame_no);
     RET(0, 1);
 }
 IMPL(kernel32, LeaveCriticalSection)
 {
     uint32_t p = ARG(0); CS *s = cs_find(p, 1);
     uint32_t r = rt_r32(G_MEM, p + 8) - 1; rt_w32(G_MEM, p + 8, r); if (!r) rt_w32(G_MEM, p + 12, 0);
+    cs_leaving(s, w32_tid(c));
     pthread_mutex_unlock(&s->m);
     RET(0, 1);
+}
+/* for reports (crash.c), read without the locks: the game may be stuck in them */
+int w32_lock_held(int *at, uint32_t tid, uint32_t *addr, uint32_t *owner, uint32_t *depth)   /* the next lock held (by tid, or anyone: 0) */
+{
+    if (tid && !cs_held) return 0;                                /* this thread holds none */
+    for (int k = *at; k < NCS; k++) {
+        uint32_t d = cstab[k].depth, o = cstab[k].owner; if (cstab[k].addr <= 1 || !d || (tid && o != tid)) continue;
+        *at = k + 1; *addr = cstab[k].addr; *owner = o; *depth = d; return 1;
+    }
+    return 0;
+}
+int w32_lock_site(int at, uint32_t level, uint32_t site[5])       /* at: as w32_lock_held left it */
+{
+    if (level >= CS_LEVELS) return 0;
+    memcpy(site, &cs_sites[at - 1][level], sizeof(CSSite)); return 1;
 }
 IMPL(kernel32, InterlockedIncrement) { RET(__atomic_add_fetch((uint32_t *)GP(ARG(0)), 1u, __ATOMIC_SEQ_CST), 1); }
 IMPL(kernel32, InterlockedDecrement) { RET(__atomic_sub_fetch((uint32_t *)GP(ARG(0)), 1u, __ATOMIC_SEQ_CST), 1); }
