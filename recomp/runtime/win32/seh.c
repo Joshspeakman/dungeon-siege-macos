@@ -122,6 +122,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
             fprintf(stderr, "recomp: fault %s %08x in %s+%#lx host pc %p (thread %x)\n", write ? "write" : "read", ga,
                     dladdr(pc, &di) && di.dli_sname ? di.dli_sname : "?", dladdr(pc, &di) ? (long)((char *)pc - (char *)di.dli_saddr) : 0L, pc, w32_tid(c));
         }
+        uint64_t ht = hitch_begin();
         if (w32_dispatch(c, EXCEPTION_ACCESS_VIOLATION, 0, 0, 2, info)) {
             /* The host page (16 KB) is now accessible as a whole, so the game will never fault on the other guest pages
              * (4 KB) in it: deliver those faults now, as touches would have, so its handler fills them too. */
@@ -131,7 +132,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc)
                 uint32_t ni[2] = {0, p}; here.ga = p; here.write = 0;
                 w32_dispatch(c, EXCEPTION_ACCESS_VIOLATION, 0, 0, 2, ni);
             }
-            w32_fault = here.prev;
+            w32_fault = here.prev; hitch_end(HITCH_FAULT, ht);
             return;                                                             /* retry the access */
         }
         fprintf(stderr, "recomp: unhandled access violation (%s %08x) in thread %x\n", write ? "write to" : "read of", ga, w32_tid(c));

@@ -68,7 +68,12 @@ void w32_crash_wait_begin(int kind, uint32_t obj, uint32_t ms)
     ThreadInfo *t = w32_ti; if (!t) return;
     t->wobj = obj; t->wms = ms; t->wsince = now_ns(); t->wkind = kind;
 }
-void w32_crash_wait_end(void) { if (w32_ti) w32_ti->wkind = W_NONE; }
+void w32_crash_wait_end(void)
+{
+    ThreadInfo *t = w32_ti; if (!t) return;
+    if (w32_hitch_on && t->wkind && w32_hitch_main()) hitch_end(t->wkind == W_CS ? HITCH_LOCK : HITCH_WAIT, t->wsince);
+    t->wkind = W_NONE;
+}
 void w32_crash_record_call(uint32_t index) { ThreadInfo *t = w32_ti; if (t) t->ring[t->rpos++ & 31] = (uint16_t)index; }
 void w32_crash_heartbeat(int which)
 {

@@ -89,4 +89,11 @@ void w32_trace_import(Ctx *c, uint32_t index);
 typedef struct W32Fault { uint64_t x[29], fp, lr, sp, pc, addr; uint32_t ga; int guest, write, depth; struct W32Fault *prev; } W32Fault;
 extern __thread W32Fault *w32_fault;
 void w32_fault_state(W32Fault *f, void *uc, void *addr);
+/* what the main thread did in this frame, for DS_HITCHLOG (hitch.c) */
+enum { HITCH_FAULT, HITCH_LOCK, HITCH_READ, HITCH_BYTES, HITCH_WAIT, HITCH_CAP, HITCH_HOST };
+extern int w32_hitch_on; extern volatile uint32_t w32_hitch_n[8]; extern volatile uint64_t w32_hitch_ns[8];
+int w32_hitch_main(void); uint64_t w32_hitch_now(void); void w32_hitch_frame(uint32_t uploads);
+void w32_hitch_lock_wait(volatile uint32_t *owner_port, volatile uint32_t *grabs); void w32_hitch_lock_got(void); uint32_t w32_hitch_port(void);   /* the main thread waits for a guest mutex */
+static inline uint64_t hitch_begin(void) { return w32_hitch_on && w32_hitch_main() ? w32_hitch_now() : 0; }
+static inline void hitch_end(int kind, uint64_t t0) { if (t0) { w32_hitch_n[kind]++; w32_hitch_ns[kind] += w32_hitch_now() - t0; } }
 #endif

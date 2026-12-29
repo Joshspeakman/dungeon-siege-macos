@@ -219,7 +219,7 @@ static void cmd_cap_wait(void)
     }
     uint64_t period = (uint64_t)(cap_period_ms * 1000);
     if (!deadline) deadline = t;
-    if (t < deadline) ds_frame_wait_until(deadline, now_us);
+    if (t < deadline) { uint64_t h = hitch_begin(); ds_frame_wait_until(deadline, now_us); hitch_end(HITCH_CAP, h); }
     else if (t - deadline > period) deadline = t;
     deadline += period;
     released = now_us();
@@ -240,8 +240,9 @@ static void cmd_frame(void)
     if (!shm) return;
     frames++;
     __atomic_store_n(&shm->frames_submitted, frames, __ATOMIC_RELEASE); shm->producer_alive++;
-    uint64_t t0 = now_us();
+    uint64_t t0 = now_us(), h = hitch_begin();
     while (frames - __atomic_load_n(&shm->frames_done, __ATOMIC_ACQUIRE) > 2 && now_us() - t0 < 250000) usleep(50);
+    hitch_end(HITCH_HOST, h);
 }
 static uint32_t rb_cookie; static pthread_mutex_t rb_lock = PTHREAD_MUTEX_INITIALIZER;
 static int cmd_readback(uint32_t id, const int32_t *r, uint8_t *dst, uint32_t pitch, uint32_t bpp)
@@ -460,7 +461,7 @@ static void crash_test(Ctx *c)
 }
 static void present(Ctx *c, DSurface *s)
 {
-    { void w32_crash_heartbeat(int); w32_crash_heartbeat(0); crash_test(c); }
+    { void w32_crash_heartbeat(int); w32_crash_heartbeat(0); crash_test(c); w32_hitch_frame(dsr_uploads); }
     cmd_cap_wait();
     uint64_t q = w32_deterministic ? 0 : now_us();
     uint32_t *p = cmd_begin(DSR_PRESENT, 16); p[0] = s->id; p[1] = (uint32_t)q; p[2] = (uint32_t)(q >> 32); p[3] = 1000000; cmd_end();

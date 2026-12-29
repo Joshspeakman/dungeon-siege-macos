@@ -440,15 +440,17 @@ int w32_wait_one(Ctx *c, uint32_t h, uint32_t ms)
     void w32_crash_wait_begin(int, uint32_t, uint32_t), w32_crash_wait_end(void);
     if (ms) w32_crash_wait_begin(1, h, ms);
     pthread_mutex_lock(&s->m);
-    int r = 0;
+    int r = 0, watched = 0;
     for (;;) {
-        if (wait_type == H_MUTEX && (s->count == 0 || s->owner == tid)) { s->owner = tid; s->count++; break; }
+        if (wait_type == H_MUTEX && (s->count == 0 || s->owner == tid)) { s->owner = tid; s->count++; if (w32_hitch_on) { s->owner_port = w32_hitch_port(); s->grabs++; } break; }
         if (wait_type == H_SEMAPHORE && s->count > 0) { s->count--; break; }
         if ((wait_type == H_EVENT || wait_type == H_THREAD) && s->signaled) { if (wait_type == H_EVENT && !s->manual) s->signaled = 0; break; }
         if (w32_deterministic && ms != 0) { s->waiters--; pthread_mutex_unlock(&s->m); rt_unhandled(c, rt_r32(G_MEM, c->esp), "wait would block on another thread (harness)"); }
         if (ms == 0 || (ms != 0xffffffffu && pthread_cond_timedwait(&s->cv, &s->m, &dl))) { r = 0x102; break; }
+        if (wait_type == H_MUTEX && !watched && w32_hitch_main()) { watched = 1; w32_hitch_lock_wait(&s->owner_port, &s->grabs); }
         if (ms == 0xffffffffu) pthread_cond_wait(&s->cv, &s->m);
     }
+    if (watched) w32_hitch_lock_got();
     int last = --s->waiters == 0 && s->closed;                   /* closed while we waited: the last waiter frees it */
     pthread_mutex_unlock(&s->m);
     if (last) { pthread_mutex_destroy(&s->m); pthread_cond_destroy(&s->cv); free(s); }

@@ -63,6 +63,7 @@ static void *render_thread(void *arg)
                     if (DSR_RING_SIZE - off < 8) { rpos += DSR_RING_SIZE - off; continue; }
                     uint32_t op = *(uint32_t *)(ring + off), size = *(uint32_t *)(ring + off + 4);
                     if (op == DSR_WRAP) { rpos += 8 + size; continue; }
+                    static double began; extern int w32_hitch_on; if (w32_hitch_on && !began) began = CACurrentMediaTime();
                     int present = dsr_renderer_exec(r, op, ring + off + 8, size);
                     rpos += 8 + size;
                     __atomic_store_n(&H->read_pos, rpos, __ATOMIC_RELEASE);
@@ -111,11 +112,17 @@ static void *render_thread(void *arg)
                             } else if (tex) fprintf(stderr, "DungeonSiegeNative: screenshot: unexpected pixel format %lu\n", (unsigned long)tex.pixelFormat);
                         }
                     }
+                    extern volatile uint64_t w32_hitch_drawable, w32_hitch_drawing; extern uint64_t w32_hitch_now(void); static uint64_t shown;
+                    uint64_t h0 = w32_hitch_on ? w32_hitch_now() : 0; if (h0 && shown && h0 - shown > w32_hitch_drawing) w32_hitch_drawing = h0 - shown;
                     id<CAMetalDrawable> d = [layer nextDrawable];
+                    if (h0) { uint64_t h1 = w32_hitch_now(); if (h1 - h0 > w32_hitch_drawable) w32_hitch_drawable = h1 - h0; shown = h1; }
                     id<MTLCommandBuffer> cb = d ? dsr_renderer_present_to(r, d.texture) : nil;
                     if (cb) {
                         [cb presentDrawable:d]; w32_crash_heartbeat(3);
-                        [cb addCompletedHandler:^(id<MTLCommandBuffer> c) { (void)c; __atomic_store_n(&H->frames_done, fno, __ATOMIC_RELEASE); }];
+                        { double sent = h0 ? CACurrentMediaTime() : 0, drew = began ? sent - began : 0;
+                        [cb addCompletedHandler:^(id<MTLCommandBuffer> c) { __atomic_store_n(&H->frames_done, fno, __ATOMIC_RELEASE);
+                            if (sent) { double now = CACurrentMediaTime(); if (now - sent + drew > 0.030) fprintf(stderr, "SLOWFRAME %u: drawing %.1f ms, until the GPU starts %.1f ms, GPU %.1f ms, notice %.1f ms\n", fno,
+                                drew * 1000, (c.GPUStartTime - sent) * 1000, (c.GPUEndTime - c.GPUStartTime) * 1000, (now - c.GPUEndTime) * 1000); } }]; began = 0; }
                         dsr_renderer_flush(r, 0);
                     } else { dsr_renderer_flush(r, 0); __atomic_store_n(&H->frames_done, fno, __ATOMIC_RELEASE); }
                 }

@@ -36,7 +36,7 @@ def check(repo):
             if case=='dispatch_perf': extra += [str(runtime/'rt.c'), str(fixture)]
             if case.startswith('df_frame'): extra += ['-DDF_EDITION','-DDF'+case[-1]+'_EDITION']
             exe=temp/case
-            cmd=common+[str(test)]+[str(runtime/'win32'/(s+'.c')) for s in sources]+extra+[
+            cmd=common+[str(test)]+[str(runtime/'win32'/(s+'.c')) for s in sources+(['hitch'] if 'core' in sources or 'files' in sources else [])]+extra+[
                 '-Wl,-dead_strip','-pthread','-lm','-framework','AudioToolbox','-o',str(exe)]
             out.write('\nCASE '+case+'\n'+' '.join(cmd)+'\n'); out.flush()
             try:

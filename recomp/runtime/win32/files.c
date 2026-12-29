@@ -435,7 +435,9 @@ IMPL(kernel32, ReadFile)
 {
     HObj *o = h_get(ARG(0), H_FILE); uint32_t buf = ARG(1), n = ARG(2), rd = ARG(3);
     if (!o) { w32_set_last_error(c, 6); RET(0, 5); }
+    uint64_t ht = hitch_begin();
     ssize_t r = ov_io(ARG(4), ((File *)o->p)->fd, GP(buf), n, 0);
+    if (ht) { hitch_end(HITCH_READ, ht); w32_hitch_n[HITCH_BYTES] += r > 0 ? (uint32_t)r : 0; }
     if (rd) rt_w32(G_MEM, rd, r > 0 ? (uint32_t)r : 0);
     RET(r >= 0, 5);
 }
