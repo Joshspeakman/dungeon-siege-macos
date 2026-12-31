@@ -86,7 +86,13 @@ static void pad_press(int b, uint32_t bit, int state)
         {PAD_RIGHT, "select_next_player", 0xbe}, {PAD_UP, "rotate_selected_slots", 'Q'}, {PAD_DOWN, "collect_loot", 'Z'},
         {PAD_LS, "toggle_mini_map", 0x09}, {PAD_RS, "select_all_party_members", 'E'}, {PAD_MENU, "game_pause", 0x20}, {PAD_VIEW, "inventory", 'I'}};
     int vk = 0;
-    if (bit == PAD_A) { if (state == 1) pad_state.clicks++; pad_down[b].what = DO_CLICK; pad_click(0, 1); return; }
+    if (bit == PAD_A) {
+        if (state == 1) pad_state.clicks++;
+        pad_click(0, 1);
+        if (state == 1 && (pad_state.x || pad_state.y)) pad_click(0, 0);   /* walking: the game gives the order on letting go, and by then the camera has moved the target away */
+        else pad_down[b].what = DO_CLICK;
+        return;
+    }
     if (bit == PAD_X && (!state || state == 2)) { pad_down[b].what = DO_RCLICK; pad_click(1, 1); return; }
     if (bit == PAD_B || (bit == PAD_MENU && !state)) vk = 0x1b;
     else if (state) for (size_t k = 0; k < sizeof cmds / sizeof *cmds; k++) if (cmds[k].b == bit) vk = pad_binding(cmds[k].cmd, cmds[k].vk);

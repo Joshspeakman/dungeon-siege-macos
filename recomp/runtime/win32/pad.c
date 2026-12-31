@@ -242,6 +242,10 @@ static void frame(Ctx *c)
         if (n && !menu && !paused) walk(c, m, n, now);
         else if (walking && n) stop(c, m, n);
         else forget();
+        if (logging() && n) {                                         /* what the first of them is doing, when it changes */
+            static uint32_t job, busy; uint32_t mind = GO_MIND(m[0]), j = front_job(c, mind), b = (uint32_t)is_busy(c, mind);
+            if (j != job || b != busy) { job = j; busy = b; LOG("job %u%s\n", j, b ? ", busy" : ""); }
+        }
         if (logging()) {                                              /* where the first of them is, once a second */
             static double t; if (n && now - t > 1.0) { t = now; V3 w = world(c, go_pos(c, m[0])), f = {0, 0, 0}; camera_forward(c, &f);
                 int sel = 0; for (int i = 0; i < n; i++) sel += is_selected(c, m[i]);

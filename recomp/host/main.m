@@ -187,7 +187,7 @@ static void cmdfile_poll(uint32_t fno)
 {
     static const char *path; static off_t pos; static int init;
     if (!init) { init = 1; path = getenv("DS_CMDFILE"); }
-    if (!path || fno % 15) return;
+    if (!path || fno % 3) return;
     FILE *f = fopen(path, "r"); if (!f) return;
     fseeko(f, pos, SEEK_SET); char line[700];
     while (nacts < 256 && fgets(line, sizeof line, f)) {

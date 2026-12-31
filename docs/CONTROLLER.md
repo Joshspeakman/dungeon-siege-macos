@@ -27,9 +27,9 @@ The mouse, trackpad and keyboard work at the same time. The buttons follow the g
 Inventory moved to another key is still on View. A command with no key, or only one with Ctrl, Alt or Shift, does nothing
 on the controller.
 
-Every selected character walks: the first one leads and the others keep beside and behind it. Where the way is blocked, a character slides along the wall
-or rail. Attack, talk or pick up with A while walking, and the walk waits until that is done, the stick is let go, or it
-is turned well away.
+Every selected character walks: the first one leads and the others keep beside and behind it. Where the way is blocked, a
+character slides along the wall or rail. Attack, talk or pick up with A while walking, and the walk waits until that is
+done or the stick is turned well away.
 
 ## How it works
 
