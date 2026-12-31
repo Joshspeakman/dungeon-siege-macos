@@ -111,7 +111,7 @@ static void camera_zoom(Ctx *c)
 void rt_hook(Ctx *c, uint32_t addr)
 {
     switch (addr) {
-    case 0x0047f761: { void pad_hold(Ctx *); pad_hold(c); camera_turn(c); camera_zoom(c); break; }
+    case 0x0047f761: { void camera_noted(Ctx *), pad_hold(Ctx *); camera_noted(c); pad_hold(c); camera_turn(c); camera_zoom(c); break; }
     case 0x0051c8b9:     /* the hardware profiles' shadow_tex_size has just been read (eax) */
     case 0x0064e928: {   /* the renderer's constructor has just set its shadow size ([esi+0x690]) to 64 */
         /* DS_SHADOW_RESOLUTION replaces both, so the engine's allocation, projection and copy rectangles all agree; the

@@ -45,11 +45,14 @@ done or the stick is turned well away.
 - The engine takes up a new order at the end of the stretch it is walking, up to a quarter of a second later, and plays
   each order as a curve that starts slowly. With an order every few steps that would show as jerks. So the leader's place
   is worked out here each frame, from the stick and the engine's speed for that character, and the engine's plan follows
-  close behind it (`GoFollower::Update`). The companions walk the engine's plan at an even speed.
+  close behind it (`GoFollower::Update`). The companions walk the engine's plan at an even speed. Around a new order the
+  plan's speed can be anything up to three times the character's own, so the walk and the legs go by the character's own.
 - The triggers set the zoom speed in `recomp/runtime/win32/hooks.c`, in place of the zoom keys, eased in and out.
 - `recomp/runtime/win32/camera.c` steadies the camera, with the mouse too. The game averages the camera's last 20 places
   and notes one every 1/60 s, which at 60 or 120 frames a second falls unevenly; here they are noted every frame.
-  `DS_STOCK_CAMERA=1` keeps the game's own.
+  The game also moves the camera by the party's place of the frame before. With frames of unequal length the characters
+  then hop to and fro on the screen and look doubled, so the camera is given the party's place in the same frame, right
+  after it has moved (`GoParty::Update`). `DS_STOCK_CAMERA=1` keeps the game's own.
 - With no controller connected, or with the setting off (`DS_CONTROLLER=0`), the controller and walking code doesn't run.
 
 Test mode (`DS_TEST=1`) has script commands that stand in for a controller: `stick:x,y` and `rstick:x,y` (percent, y up,

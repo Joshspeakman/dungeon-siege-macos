@@ -120,7 +120,7 @@ static int camera_forward(Ctx *c, V3 *fwd)                         /* the camera
 typedef struct {
     uint32_t go, node; V3 s, u, dir;                                  /* place, speed and heading, in `node`'s space */
     uint32_t goal_node; V3 goal;                                      /* where the plan ends */
-    int steered, fresh, hold, ended, stood; float pace; double paced, held;   /* hold: it has stopped and stands while its plan runs out; stood: and that is over */
+    int steered, fresh, hold, ended, stood; float pace, off; double paced, held;   /* off: metres between it and its plan; hold: it has stopped and stands while its plan runs out; stood: and that is over */
     V3 want; int walks; uint32_t want_ref, want_frame;                /* the way it is to face (world's frame) and whether it is to walk there, as of that frame */
 } Stride;
 static Stride strides[16]; static int nstrides; static uint32_t strides_in;   /* the world state they walk in: in any other (a save loads, a cutscene) their characters may be gone */
@@ -194,7 +194,10 @@ static int follow(Ctx *c, uint32_t f, Stride *q)
     double over = planned && last && q->steered ? now - rd64(w + 0x38) : 0;
     if (over > 0 && over < 0.06) { x = mad(x, u, (float)over); v = u; }   /* between an order and its plan, which comes a frame later: walk on */
     float pace = len2(v), ordered = planned ? rt_rf32(G_MEM, w + 0x4c) : 0, seen = rt_rf32(G_MEM, f + 0x88);   /* the speed the plan walks it at (the last stretch has none), and the one the engine measured */
-    if (ordered > 0.5f) { q->pace = ordered; q->paced = now; } else if (seen > 0.5f) { if (!(q->pace > 0) && seen < 10) q->pace = seen; q->paced = now; }
+    if (ordered > 0.5f) {                                             /* its own speed: around a new order the planner asks for anything from less than that to three times as much */
+        uint32_t body = go_comp(q->go, "?GetBody@Go@@QAEPAVGoBody@@XZ"); float own_speed = body ? rt_rf32(G_MEM, body + 0x28) : 0;   /* GoBody: its average speed */
+        q->pace = own_speed > 0.5f && (q->steered || ordered > own_speed) ? own_speed : ordered; q->paced = now;
+    } else if (seen > 0.5f) { if (!(q->pace > 0) && seen < 10) q->pace = seen; q->paced = now; }
     if (q->pace > 0 && pace > q->pace * 1.2f) v = mad((V3){0, 0, 0}, v, q->pace * 1.2f / pace);
     V3 face = {0, 0, 0};                                              /* the way it faces, in the world's frame: its node may change under it */
     if (!q->fresh) face = sub(world_of(c, q->node, q->s.x + q->dir.x, q->s.y, q->s.z + q->dir.z), world_of(c, q->node, q->s.x, q->s.y, q->s.z));
@@ -205,7 +208,7 @@ static int follow(Ctx *c, uint32_t f, Stride *q)
             face = sub(world_of(c, hn, h.x + 2 * (qx * qz + qw * qy), h.y, h.z + 1 - 2 * (qx * qx + qy * qy)), world_of(c, hn, h.x, h.y, h.z));
         }
     }
-    const V3 none = {0, 0, 0}; V3 off = sub(x, s); float far = sqrtf(dot(off, off)), fl = len2(face);
+    const V3 none = {0, 0, 0}; V3 off = sub(x, s); float far = sqrtf(dot(off, off)), fl = len2(face); q->off = far;
     if (fl > 0.1f) face = mad(none, face, 1 / fl);
     if (q->hold) q->stood = 1; else if (!q->ended || q->steered) q->stood = 0;
     int own = q->steered && !q->fresh && q->want_frame == frames && q->want_ref == world_ref() && far < 3 && (!q->walks || (q->pace > 0 && now - q->paced < 0.5));
@@ -214,8 +217,8 @@ static int follow(Ctx *c, uint32_t f, Stride *q)
     if (own || q->hold) {
         V3 go = none; way = q->want;
         if (own && q->walks) {
-            float ahead = -dot2(off, way), k = ahead > 0.3f ? 1 - 0.15f * fminf((ahead - 0.3f) / 0.6f, 1) : ahead < 0 ? 1 + 0.1f * fminf(-ahead / 0.4f, 1) : 1, faces = fl > 0.1f ? dot2(face, way) : 1;
-            if (far > 1.5f) k *= (3 - far) / 1.5f;
+            float ahead = -dot2(off, way), k = ahead > 1 ? 1 - 0.15f * fminf((ahead - 1) / 0.6f, 1) : ahead < 0 ? 1 + 0.1f * fminf(-ahead / 0.4f, 1) : 1, faces = fl > 0.1f ? dot2(face, way) : 1;
+            if (far > 1.8f) k *= (3 - far) / 1.2f;                   /* in a turn the plan is an order behind, about a metre: that is no reason to wait for it */
             if (faces < 0.9f) k *= faces > 0 ? faces : 0;            /* it turns round on the spot rather than walk backwards */
             go = mad(none, way, q->pace * k);
         }
@@ -260,8 +263,14 @@ static int follow(Ctx *c, uint32_t f, Stride *q)
     double t0 = rd64(w + 0x20), t1 = rd64(w + 0x38), r = t1 > t0 ? (now - t0) / (t1 - t0) : 0.75; if (r < 0.05) r = 0.05; if (r > 0.95) r = 0.95;
     V3 p0 = mad(here, dir, -(float)r);
     w_v3(w + 0x28, p0); w_v3(w + 8, mad(p0, dir, 0.5f)); w_v3(w + 0x40, mad(p0, dir, 1)); wr64(w + 0x20, now - r); wr64(w + 0x38, now + 1 - r);
+    if (ordered > 0.5f) rt_wf32(G_MEM, w + 0x4c, q->pace);
     uint32_t a = ARG(0); ext_thiscall(c, FOLLOWER_UPDATE, f, 1, &a);
-    memcpy(GP(w + 8), kept + 8, 12); memcpy(GP(w + 0x20), kept + 0x20, 0x4c - 0x20);
+    float legs = rt_rf32(G_MEM, f + 0x88);                            /* the speed its legs run at: measured from the plan, and right after an order that is anything from 0 to 12 */
+    if (q->pace > 0 && (own ? q->walks : legs > q->pace * 1.35f)) rt_wf32(G_MEM, f + 0x88, q->pace);
+    memcpy(GP(w + 8), kept + 8, 12); memcpy(GP(w + 0x20), kept + 0x20, 0x50 - 0x20);
+    if (q->stood && last && now > t1 && (dir.x || dir.z)) {           /* stopped short of the plan's end, or past it: that is where it ends now, and where the next one starts */
+        w_v3(w + 8, here); w_v3(w + 0x28, mad(here, dir, -1)); w_v3(w + 0x40, here);
+    }
     uint32_t pl = rt_r32(G_MEM, q->go + 0x40), at2 = pl ? rt_r32(G_MEM, pl + 0x20) : 0;   /* the placement has it in the node it is in now: keep to that one */
     if (at2 && at2 != rt_r32(G_MEM, 0x7a687cu)) {
         V3 h = r_v3(pl + 0x14), hw = world_of(c, at2, h.x, h.y, h.z), e = sub(hw, s);
@@ -398,7 +407,9 @@ static void settle(Ctx *c, double now)                               /* the ones
         Stride *q = &strides[i]; if (q->fresh || !(q->hold || (q->stood && !q->steered))) continue;
         plan_here(c, q); if (!q->hold) continue;
         uint32_t mind = is_alive(c, q->go) ? GO_MIND(q->go) : 0, job = mind ? front_job(c, mind) : 0;
-        if (!mind || (is_busy(c, mind) && job != en.fidget) || now - q->held > 1 || (q->ended && now - q->held > 0.05)) q->hold = 0;
+        /* told something new meanwhile (the game turns an idle character to an enemy): once the plan is where it stands */
+        int told = mind && is_busy(c, mind) && job != en.fidget;
+        if (!mind || (told && (q->off < 0.15f || now - q->held > 0.6)) || now - q->held > 1 || (q->ended && now - q->held > 0.05)) q->hold = 0;
     }
 }
 static void stop(Ctx *c, const uint32_t *m, int n, double now)
