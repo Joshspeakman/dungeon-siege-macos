@@ -434,7 +434,7 @@ M(s_BltFast, 6) ME(DSurface, O_SURF)
     RET(DD_OK, 6);
 END
 /* flip / present */
-/* test mode only (DS_TEST=1): DS_CRASHTEST=fault|heap|hang|lock|stall|abort|hostcrash@<seconds> (uihang: host) exercises the crash reports */
+/* test mode only (DS_TEST=1): DS_CRASHTEST=fault|heap|hang|lock|stall|abort|hostcrash|message|serious|fatal|check|badread@<seconds> (uihang: host) exercises the crash reports */
 static void crash_test(Ctx *c)
 {
     static int armed = -1; static double at; static char kind[16]; static uint64_t t0;
@@ -456,6 +456,13 @@ static void crash_test(Ctx *c)
     }
     if (!strcmp(kind, "hang") || !strcmp(kind, "lock")) { fprintf(stderr, "crash test: game main thread stops\n"); for (;;) sleep(60); }
     if (!strcmp(kind, "stall")) { fprintf(stderr, "crash test: game main thread pauses 10 s\n"); uint64_t e = now_us() + 10000000; while (now_us() < e) usleep(100000); }
+    if (!strcmp(kind, "message") || !strcmp(kind, "serious") || !strcmp(kind, "fatal") || !strcmp(kind, "check")) {   /* the game's own boxes, twice: the second is only logged */
+        uint32_t ext_export(const char *), txt = vm_alloc(0, 0x1000, 0x3000, 4); strcpy((char *)G_MEM + txt, "crash test: a message from the game");
+        uint32_t f = ext_export(kind[0] == 'm' ? "?MessageBox@Report@@CAXPBD@Z" : kind[0] == 's' ? "?ErrorBox@Report@@CAXPBD@Z" : kind[0] == 'f' ? "?Fatal@Report@@CAXPBD@Z" : "?Assert@Debug@@SAXHPBD@Z"), a[2] = {0, txt};
+        for (int k = 0; k < 2; k++) { if (kind[0] == 'c') w32_callback(c, f, 2, a); else w32_callback(c, f, 1, &txt); }
+        fprintf(stderr, "crash test: the game goes on\n");
+    }
+    if (!strcmp(kind, "badread")) { Ctx t = *c; t.ecx = 0x10; t.esp -= 0x100; rt_w32(G_MEM, t.esp, 0); rt_call(&t, 0x5c5515); }   /* a real bad read in the game's code */
     if (!strcmp(kind, "abort")) abort();
     if (!strcmp(kind, "hostcrash")) { volatile int *p = (int *)(uintptr_t)8; *p = 1; }
 }

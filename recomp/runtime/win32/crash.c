@@ -81,6 +81,14 @@ void w32_crash_heartbeat(int which)
     hb[which] = now_ns(); hb_count[which]++; if (!which) w32_frame_no++;
 }
 
+/* A message box is open (or the game is ending behind one): the game waits for the player, not a hang. */
+static volatile int modal;
+void w32_crash_modal(int on)
+{
+    if (!on) { uint64_t t = now_ns(); for (int k = 0; k < 4; k++) if (hb[k]) hb[k] = t; }
+    __sync_fetch_and_add(&modal, on ? 1 : -1);
+}
+
 /* ---- errors the game's own code swallowed: caught by one of its handlers, which carried on ---- */
 typedef struct Swallowed { uint32_t code, addr, info[2], target, lock, depth, first, last; int count, nested; uint64_t pc; char thread[48]; } Swallowed;
 static Swallowed swallowed[24]; static int nswallowed, swallowed_dropped; static pthread_mutex_t swlock = PTHREAD_MUTEX_INITIALIZER;
@@ -430,7 +438,7 @@ static void *watchdog(void *arg)
     char hang_path[1300] = ""; uint64_t hang_since = 0; int ui_reported = 0;
     for (;;) {
         sleep(1);
-        if (limit <= 0) continue;
+        if (limit <= 0 || modal) continue;
         uint64_t now = now_ns();
         int started = hb_count[0] > 0;
         double frame_age = age(now, hb[0]), pump_age = age(now, hb[1]), ui_age = hb[2] ? age(now, hb[2]) : 0;

@@ -33,6 +33,7 @@ uint32_t w32_window_tid(uint32_t hwnd);
 extern uint8_t w32_keys[256];
 extern int w32_screen_w, w32_screen_h; extern double w32_screen_scale;
 extern void (*w32_host_window_created)(uint32_t, int, int, int, int, uint32_t);
+extern uint32_t (*w32_host_message_box)(const uint16_t *, const uint16_t *, uint32_t); extern void (*w32_host_game_over)(uint32_t); void w32_crash_modal(int);
 extern void (*w32_host_window_changed)(uint32_t, int, int, int, int, int);
 extern char dsr_snapshot_path[1024];
 
@@ -547,6 +548,36 @@ static void type_text(NSString *text)
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)s { (void)s; return NSTerminateNow; }
 @end
 
+/* A message box of the game's (runtime/win32/user32.c), on the main thread while the game's thread waits. `flags` are
+ * Windows' MB_*; the answer is the button's ID. A failed check offers Abort, Retry (a debugger) and Ignore there: here
+ * Continue and Quit. */
+static uint32_t message_box(const uint16_t *title, const uint16_t *text, uint32_t flags)
+{
+    static const struct { NSString *__unsafe_unretained name[3]; uint8_t id[3]; } kinds[6] = {
+        {{@"OK"}, {1}}, {{@"OK", @"Cancel"}, {1, 2}}, {{@"Continue", @"Quit Dungeon Siege"}, {5, 3}},
+        {{@"Yes", @"No", @"Cancel"}, {6, 7, 2}}, {{@"Yes", @"No"}, {6, 7}}, {{@"Try Again", @"Cancel"}, {4, 2}}};
+    uint32_t kind = (flags & 15) < 6 ? flags & 15 : 0; __block uint32_t answer = 0;
+    NSString *(^str)(const uint16_t *) = ^NSString *(const uint16_t *w) { size_t n = 0; while (w[n]) n++; return [NSString stringWithCharacters:w length:n] ?: @""; };
+    NSString *t = str(title), *m = str(text);
+    if (kind == 2) m = [NSString stringWithFormat:@"One of the game's own checks failed. You can go on playing; save under a new name to be safe.\n\n%@", m];
+    if (test_mode) {                               /* never on screen in a test: DS_BOX_ANSWER=<button, from 1> picks one */
+        const char *e = getenv("DS_BOX_ANSWER"); int k = e ? atoi(e) - 1 : 0;
+        fprintf(stderr, "DungeonSiegeNative: box \"%s\" [%s | %s]: %s\n", t.UTF8String, kinds[kind].name[0].UTF8String, kinds[kind].name[1].UTF8String ?: "", m.UTF8String);
+        return kinds[kind].id[k >= 0 && k < 3 && kinds[kind].id[k] ? k : 0];
+    }
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        int was = win.keyWindow && NSApp.active; capture(0);
+        NSAlert *al = [NSAlert new]; al.messageText = t.length ? t : @"Dungeon Siege"; al.informativeText = m;
+        al.alertStyle = (flags & 0xf0) == 0x10 ? NSAlertStyleCritical : (flags & 0xf0) == 0x40 ? NSAlertStyleInformational : NSAlertStyleWarning;
+        for (int k = 0; k < 3 && kinds[kind].id[k]; k++) [al addButtonWithTitle:kinds[kind].name[k]];
+        [NSApp activateIgnoringOtherApps:YES];
+        NSInteger r = [al runModal] - NSAlertFirstButtonReturn;
+        answer = kinds[kind].id[r >= 0 && r < 3 && kinds[kind].id[r] ? r : 0];
+        if (win.visible) { [win makeKeyWindow]; if (was) capture(1); }
+    });
+    return answer;
+}
+
 /* After a crash: say so, and offer the report (not in test mode). */
 static void show_report_alert_plain(NSString *title, NSString *path)
 {
@@ -595,10 +626,8 @@ static NSString *bench_finish(NSString **summary)
     [NSFileManager.defaultManager removeItemAtPath:bench_log() error:nil];   /* the game appends: the next run starts clean */
     return path;
 }
-static void *game_thread(void *arg)
+static void game_ended(const char *msg, uint32_t code)
 {
-    (void)arg; char msg[256];
-    uint32_t code = w32_run(msg, sizeof msg);
     fprintf(stderr, "DungeonSiegeNative: game ended: %s\n", msg);
     game_running = 0;
     const char *rp = !strncmp(msg, "fault", 5) ? w32_crash_last_path() : crashlog_unreported(msg);
@@ -619,7 +648,19 @@ static void *game_thread(void *arg)
         }
         exit((int)code);
     });
+}
+static void *game_thread(void *arg)
+{
+    (void)arg; char msg[256];
+    uint32_t code = w32_run(msg, sizeof msg);
+    game_ended(msg, code);
     return 0;
+}
+/* The game's code failed on one of its threads (user32.c, "Exception Detected!"): it ends here, with its report. */
+static void game_over(uint32_t code)
+{
+    w32_crash_modal(1);
+    char msg[64]; snprintf(msg, sizeof msg, "exit %u", code); game_ended(msg, code);
 }
 /* A report from the last session that nobody has seen yet (a crash, or a hang the user had to force-quit). */
 static void report_from_last_session(const char *data)
@@ -787,9 +828,10 @@ int main(int argc, char **argv)
         H = m; ring = (uint8_t *)m + DSR_HEADER_SIZE; H->magic = DSR_SHM_MAGIC; H->version = 1;
         dsr_attach_consumer(H);
         w32_host_window_created = window_created; w32_host_window_changed = window_changed;
+        w32_host_message_box = message_box; w32_host_game_over = game_over;
         if (w32_prepare(exe, game, drive_c, overlay)) { fprintf(stderr, "DungeonSiegeNative: cannot load %s\n", exe); return 1; }
         if (!test_mode) report_from_last_session(data);
-        [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *tm) { (void)tm; w32_crash_heartbeat(2); }];   /* UI thread alive */
+        [NSRunLoop.mainRunLoop addTimer:[NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *tm) { (void)tm; w32_crash_heartbeat(2); }] forMode:NSRunLoopCommonModes];   /* UI thread alive, under an alert too */
         if (test_mode && getenv("DS_CRASHTEST") && !strncmp(getenv("DS_CRASHTEST"), "uihang", 6))
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(atof(getenv("DS_CRASHTEST") + 7) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ sleep(14); });
 

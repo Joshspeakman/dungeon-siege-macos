@@ -180,6 +180,19 @@ IMPL(kernel32, RtlUnwind)
     c->eax = ARG(3); c->esp += 4 + 16;
 }
 
+/* The game's own error handler was reached (user32.c, "Exception Detected!"): a crash report for the exception being
+ * dispatched on this thread, with the code that failed. Returns its code. */
+uint32_t w32_crash_exception(Ctx *c)
+{
+    ExcSeen e = in_progress[exc_depth > 0 && exc_depth < 8 ? exc_depth : 0]; if (!e.code) e.code = EXCEPTION_ACCESS_VIOLATION;
+    extern const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint32_t guest_pc);
+    char why[160]; snprintf(why, sizeof why, "unhandled exception %08x (info %08x %08x)", e.code, e.info[0], e.info[1]);
+    fprintf(stderr, "recomp: %s at %08x, thread %x\n", why, e.addr, w32_tid(c));
+    const char *path = w32_crash_report("crash", why, c, e.addr);
+    if (path) fprintf(stderr, "recomp: crash report %s\n", path);
+    return e.code;
+}
+
 /* An exception was handled by an __except block further up, whose function put its frame at `frame`: the game
  * goes on at `target`, and the dispatches begun since then are abandoned. Those that block itself runs under stay: a
  * handler runs on the exception stack, in the slice of its depth. */

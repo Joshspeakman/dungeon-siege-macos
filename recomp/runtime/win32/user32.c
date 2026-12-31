@@ -4,6 +4,7 @@
 #include "w32.h"
 #include <unistd.h>
 #include <time.h>
+#include <stdatomic.h>
 
 int w32_screen_w = 1920, w32_screen_h = 1080; double w32_screen_scale = 1.0;   /* set by the host from the main screen */
 enum { WM_CREATE = 1, WM_DESTROY = 2, WM_MOVE = 3, WM_SIZE = 5, WM_ACTIVATE = 6, WM_SETFOCUS = 7, WM_KILLFOCUS = 8,
@@ -526,15 +527,53 @@ IMPL(user32, EnumDisplaySettingsA)
 }
 IMPL(user32, GetSysColor) { RET(0xc0c0c0, 1); }
 IMPL(user32, MessageBeep) { RET(1, 1); }
+/* ---- message boxes ----
+ * The game's own errors ("Fatal Error", "Serious Error", its failed checks: Abort, Retry or Ignore) and messages. The
+ * host shows them and waits for the answer (host/main.m). A text is shown once a session: a check that fails on every
+ * frame would otherwise bring its box back for ever. Without a host (the harness), in test mode and for a text shown
+ * before, the answer is the one that lets the game go on. */
+uint32_t (*w32_host_message_box)(const uint16_t *title, const uint16_t *text, uint32_t flags);
+void w32_crash_modal(int on);
+static int box_seen(const uint16_t *m)
+{
+    static _Atomic uint32_t seen[64]; uint32_t h = 2166136261u;
+    while (*m) h = (h ^ *m++) * 16777619u;
+    if (!h) h = 1;
+    for (int k = 0; k < 64; k++) { uint32_t v = 0; if (atomic_compare_exchange_strong(&seen[k], &v, h)) return 0; if (v == h) return 1; }
+    return 1;
+}
+/* "The requested display mode ... is unsupported": the game looks for the Mac's screen size in its list of PC display
+ * modes, doesn't find it and goes on, correctly. Its text is translated, so it is known by the call that makes it. */
+static int about_display_mode(Ctx *c)
+{
+    uint32_t top = rt_r32(G_MEM, c->fs_base + 4), end = c->esp + 0x8000;
+    for (uint32_t a = c->esp; a + 4 <= top && a < end; a += 4) if (rt_r32(G_MEM, a) == 0x64f705) return 1;
+    return 0;
+}
+static uint32_t message_box(Ctx *c, const uint16_t *title, const uint16_t *text, uint32_t flags)
+{
+    static const uint8_t go_on[8] = {1, 1, 5, 6, 6, 2, 1, 1};     /* OK, OK, Ignore, Yes, Yes, Cancel */
+    char t[512], m[4096]; w32_wide_to_mb(65001, title, -1, (uint8_t *)t, sizeof t); w32_wide_to_mb(65001, text, -1, (uint8_t *)m, sizeof m);
+    t[sizeof t - 1] = m[sizeof m - 1] = 0;
+    fprintf(stderr, "w32: MessageBox \"%s\": %s\n", t, m);
+    uint32_t r = 0;
+    if (w32_host_message_box && !w32_deterministic && !about_display_mode(c) && !box_seen(text)) {
+        w32_crash_modal(1); r = w32_host_message_box(title, text, flags); w32_crash_modal(0);
+        fprintf(stderr, "w32:   answered %u\n", r);
+    }
+    return r ? r : go_on[flags & 7];
+}
 IMPL(user32, MessageBoxA)
 {
-    fprintf(stderr, "w32: MessageBox \"%s\": %s\n", ARG(2) ? GS(ARG(2)) : "", ARG(1) ? GS(ARG(1)) : "");
-    RET(1, 4);
+    uint16_t t[512] = {0}, m[4096] = {0};
+    if (ARG(2)) w32_mb_to_wide(0, (const uint8_t *)GS(ARG(2)), -1, t, 511);
+    if (ARG(1)) w32_mb_to_wide(0, (const uint8_t *)GS(ARG(1)), -1, m, 4095);
+    RET(message_box(c, t, m, ARG(3)), 4);
 }
 IMPL(user32, MessageBoxW)
 {
-    char t[512], m[2048]; w32_wide_to_mb(1252, GW(ARG(1)), -1, (uint8_t *)m, sizeof m); if (ARG(2)) w32_wide_to_mb(1252, GW(ARG(2)), -1, (uint8_t *)t, sizeof t); else t[0] = 0;
-    fprintf(stderr, "w32: MessageBox \"%s\": %s\n", t, m); RET(1, 4);
+    static const uint16_t none[1];
+    RET(message_box(c, ARG(2) ? GW(ARG(2)) : none, ARG(1) ? GW(ARG(1)) : none, ARG(3)), 4);
 }
 IMPL(user32, GetDC) { RET(0x20004, 1); }
 IMPL(user32, ReleaseDC) { RET(1, 2); }
@@ -547,25 +586,33 @@ IMPL(user32, EmptyClipboard) { RET(1, 0); }
 IMPL(user32, GetClipboardData) { RET(0, 1); }
 IMPL(user32, SetClipboardData) { RET(ARG(1), 2); }
 
-/* ---- dialogs: log the template's text (the game uses dialogs for error reports and asserts) ---- */
-static void dump_dialog(uint32_t t)
+/* ---- dialogs ----
+ * The game has three, all for errors, as templates in its data (DLGTEMPLATEEX):
+ *   "Exception Detected!"      its code failed (an access violation...) on the main thread or a world loading thread
+ *   "Fatal Exception Caught!"  opened by the first
+ *   its failed checks          answered -1 (no such dialog), it falls back to MessageBoxA with the same text
+ * After the first the game only shuts down, and after a failure on a loading thread not even that: the thread stops
+ * with its locks held and the main thread waits for them for ever. So a crash report is written and the game ended
+ * here, as the dialog's own "Abort (Nasty)" does. */
+void (*w32_host_game_over)(uint32_t code);                           /* the host ends the game (any thread); this one stops */
+uint32_t w32_crash_exception(Ctx *c);
+static uint32_t dlg_skip(uint32_t p) { if (rt_r16(G_MEM, p) == 0xffff) return p + 4; while (rt_r16(G_MEM, p)) p += 2; return p + 2; }
+static void dialog_title(uint32_t t, char *out, size_t cap)
 {
-    /* DLGTEMPLATE: style, exstyle, cdit(u16), x, y, cx, cy (u16 each), then menu, class, title (sz_Or_Ord, UTF-16) */
-    uint32_t style = rt_r32(G_MEM, t); uint16_t n = (uint16_t)rt_r16(G_MEM, t + 8); uint32_t p = t + 18;
-    for (int k = 0; k < 2; k++) { uint16_t w = (uint16_t)rt_r16(G_MEM, p); if (w == 0xffff) p += 4; else { while (rt_r16(G_MEM, p)) p += 2; p += 2; } }
-    char s[512]; w32_wide_to_mb(1252, GW(p), -1, (uint8_t *)s, sizeof s); fprintf(stderr, "w32: dialog \"%s\" (%u items)\n", s, n);
-    while (rt_r16(G_MEM, p)) p += 2; p += 2;
-    if (style & 0x40) { p += 2; while (rt_r16(G_MEM, p)) p += 2; p += 2; }                  /* DS_SETFONT */
-    for (int k = 0; k < n; k++) {
-        p = (p + 3) & ~3u; p += 18;                                                          /* DLGITEMTEMPLATE */
-        uint16_t cls = (uint16_t)rt_r16(G_MEM, p); if (cls == 0xffff) p += 4; else { while (rt_r16(G_MEM, p)) p += 2; p += 2; }
-        uint16_t tw = (uint16_t)rt_r16(G_MEM, p);
-        if (tw == 0xffff) p += 4; else { w32_wide_to_mb(1252, GW(p), -1, (uint8_t *)s, sizeof s); if (*s) fprintf(stderr, "w32:   item: %s\n", s); while (rt_r16(G_MEM, p)) p += 2; p += 2; }
-        p += 2 + rt_r16(G_MEM, p);
-    }
+    int ex = rt_r32(G_MEM, t) == 0xffff0001u;                            /* DLGTEMPLATEEX: version 1, signature 0xffff */
+    uint32_t p = dlg_skip(dlg_skip(t + (ex ? 26 : 18)));                  /* past the menu and the class */
+    out[0] = 0; if (rt_r16(G_MEM, p) != 0xffff) w32_wide_to_mb(65001, GW(p), -1, (uint8_t *)out, (int)cap);
+    out[cap - 1] = 0;
 }
-IMPL(user32, DialogBoxIndirectParamA) { dump_dialog(ARG(1)); RET(0xffffffffu, 5); }
-IMPL(user32, CreateDialogIndirectParamA) { dump_dialog(ARG(1)); RET(0, 5); }
+IMPL(user32, DialogBoxIndirectParamA)
+{
+    char t[256]; dialog_title(ARG(1), t, sizeof t); fprintf(stderr, "w32: dialog \"%s\"\n", t);
+    if (strcmp(t, "Exception Detected!")) RET(0xffffffffu, 5);
+    uint32_t code = w32_crash_exception(c);
+    if (w32_host_game_over) { w32_host_game_over(code); for (;;) sleep(60); }
+    RET(2, 5);
+}
+IMPL(user32, CreateDialogIndirectParamA) { char t[256]; dialog_title(ARG(1), t, sizeof t); fprintf(stderr, "w32: dialog \"%s\"\n", t); RET(0, 5); }
 IMPL(user32, EndDialog) { RET(1, 2); }
 IMPL(user32, GetDlgItem) { RET(0, 2); }
 IMPL(user32, SetDlgItemTextA) { fprintf(stderr, "w32:   dialog item %u: %s\n", ARG(1), GS(ARG(2))); RET(1, 3); }
