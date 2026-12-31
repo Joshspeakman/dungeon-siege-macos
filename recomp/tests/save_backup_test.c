@@ -1,7 +1,8 @@
 /* A save's safe copy (files.c, w32_save_backup), on a stand-in data folder in a temporary directory:
  * - the save opened last for reading is copied whole, under its own name, beside the Save folder, and is itself unchanged;
  * - the same file isn't copied twice, a changed one gets a folder of its own, and no copy is ever replaced;
- * - with no room for a copy, or no save opened, the answer is no, and it is asked again for the next save. */
+ * - with no room for a copy, or no save opened, the answer is no, and it is asked again for the next save;
+ * - each version of a save the game replaces is kept in Automatic, the newest five of a name, and nothing else there is touched. */
 #define main thread_lifecycle_main
 #include "thread_lifecycle_test.c"
 #undef main
@@ -10,7 +11,7 @@
 #include <fcntl.h>
 #include <ftw.h>
 extern char w32_drive_c[1024], w32_game_dir[1024];
-void imp_kernel32_CreateFileA(Ctx *), imp_kernel32_CloseHandle(Ctx *);
+void imp_kernel32_CreateFileA(Ctx *), imp_kernel32_CloseHandle(Ctx *), imp_kernel32_MoveFileA(Ctx *), imp_kernel32_DeleteFileA(Ctx *);
 static int rm_one(const char *p, const struct stat *st, int flag, struct FTW *f) { (void)st; (void)flag; (void)f; return remove(p); }
 static uint32_t str_at;
 static uint32_t gstr(const char *s) { static uint32_t off; uint32_t a = str_at + off; strcpy((char *)G_MEM + a, s); off += (uint32_t)strlen(s) + 1; return a; }
@@ -41,6 +42,24 @@ static int copies(const char *name, const char *text, int *holding)
     if (d) closedir(d);
     return n;
 }
+/* the game's way of saving: <name>.tmp, the old file to <name>.bak, the new one into place */
+static void game_saves(Ctx *c, const char *save, const char *name, const char *text, time_t when)
+{
+    char p[1600], w[300], tmp[320], bak[320]; snprintf(p, sizeof p, "%s/%s.tmp", save, name); put(p, text);
+    struct timespec t[2] = {{when, 0}, {when, 0}}; assert(!utimensat(AT_FDCWD, p, t, 0));
+    snprintf(w, sizeof w, SAVES "%s", name); snprintf(tmp, sizeof tmp, "%s.tmp", w); snprintf(bak, sizeof bak, "%s.bak", w);
+    CALL(c, imp_kernel32_DeleteFileA, gstr(bak)); CALL(c, imp_kernel32_MoveFileA, gstr(w), gstr(bak));
+    assert(CALL(c, imp_kernel32_MoveFileA, gstr(tmp), gstr(w)));
+}
+static int versions(const char *name, char *texts, size_t cap)          /* the texts kept in Automatic, oldest first */
+{
+    char root[1300], p[2000]; snprintf(root, sizeof root, "%s/Save Backups/Automatic", docs); struct dirent **l = 0; int n = scandir(root, &l, 0, alphasort), k = 0; texts[0] = 0;
+    for (int i = 0; i < n; i++) {
+        snprintf(p, sizeof p, "%s/%s/%s", root, l[i]->d_name, name); FILE *f = fopen(p, "rb"); free(l[i]); if (!f) continue;
+        size_t at = strlen(texts); texts[at + fread(texts + at, 1, cap - at - 1, f)] = 0; fclose(f); k++;
+    }
+    free(l); return k;
+}
 int main(void)
 {
     G_MEM = mmap(0, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0); assert(G_MEM != MAP_FAILED);
@@ -67,7 +86,20 @@ int main(void)
     open_save(&c, "Hero (0-01-02).dssave", 0x80000000u, 3); assert(!w32_save_backup() && w32_save_backup_failed());
     assert(!unlink(kept) && !rename(away, kept)); assert(!w32_save_backup());      /* one answer for one load */
     open_save(&c, "Hero (0-01-02).dssave", 0x80000000u, 3); assert(!w32_save_backup_failed() && w32_save_backup() && copies("Hero (0-01-02).dssave", "hero", &h) == 1);
+    /* older versions: v1..v8 saved a minute apart; v8 is the save, v7 its .bak, v3..v7 are kept */
+    char got[256], mine[1700]; const char *q = "Auto-Save.dsasave";
+    for (int k = 1; k <= 8; k++) { char v[8]; snprintf(v, sizeof v, "v%d ", k); game_saves(&c, save, q, v, 1700000000 + 60 * k); }
+    snprintf(p, sizeof p, "%s/%s", save, q); FILE *f = fopen(p, "rb"); got[fread(got, 1, 9, f)] = 0; fclose(f); assert(!strcmp(got, "v8 "));
+    assert(versions(q, got, sizeof got) == 5 && !strcmp(got, "v3 v4 v5 v6 v7 "));
+    /* two saves replaced in the same second share a folder; the same second twice for one name gets a folder of its own */
+    game_saves(&c, save, "Hero (0-01-02).dssave", "h1 ", 1700000480); game_saves(&c, save, "Hero (0-01-02).dssave", "h2 ", 1700000480); game_saves(&c, save, "Hero (0-01-02).dssave", "h3 ", 1700000480);
+    assert(versions("Hero (0-01-02).dssave", got, sizeof got) == 3 && strstr(got, "h1 h2 ")); assert(versions(q, got, sizeof got) == 5);
+    /* the player's own folder there stays, however old its files */
+    snprintf(mine, sizeof mine, "%s/Save Backups/Automatic/0 my copies", docs); assert(!mkdir(mine, 0755)); snprintf(mine + strlen(mine), 64, "/%s", q); put(mine, "mine ");
+    game_saves(&c, save, q, "v9 ", 1700000600); assert(!access(mine, F_OK) && versions(q, got, sizeof got) == 6 && !strcmp(got, "mine v4 v5 v6 v7 v8 "));
+    /* deleting a save is the player's choice: no copy; a folder that can't be made doesn't stop the save */
+    CALL(&c, imp_kernel32_DeleteFileA, gstr(SAVES "Auto-Save.dsasave")); assert(versions(q, got, sizeof got) == 6);
     nftw(root, rm_one, 16, FTW_DEPTH | FTW_PHYS);
-    puts("save backup: whole copies, none repeated or replaced, refused when impossible");
+    puts("save backup: whole copies, none repeated or replaced, refused when impossible; the newest five older versions of a save");
     return 0;
 }

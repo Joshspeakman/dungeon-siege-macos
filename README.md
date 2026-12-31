@@ -99,7 +99,7 @@ launch rebuilds it by itself.
 | The app | `/Applications/Dungeon Siege.app` (or wherever you dragged it) |
 | Your game, copied | `~/Games/Dungeon Siege/game-files` |
 | The built game code | `~/Games/Dungeon Siege/recomp` |
-| Saves and the game's settings | `~/Games/Dungeon Siege/drive_c/Users/player/Documents/Dungeon Siege` (`Save`, and `Save Backups` for [saves made in another language](#saves-made-in-another-language)) |
+| Saves and the game's settings | `~/Games/Dungeon Siege/drive_c/Users/player/Documents/Dungeon Siege` (`Save`, and `Save Backups` for [saves made in another language](#saves-made-in-another-language) and [older versions](#older-versions-of-a-save)) |
 | Mods, launch window settings, log, crash reports | `~/Games/Dungeon Siege` (`mods/`, `launcher.plist`, `DungeonSiegeNative.log`, `CrashReports/`) |
 
 **Legends of Aranna** with the downloaded app: put the expansion's archives from your own copy in
@@ -149,7 +149,16 @@ To go back to a backup:
 2. In `Save Backups`, open the folder with the date and time the save was loaded.
 3. Copy the save from there into `Save`, and replace the file if Finder asks.
 
-The app never deletes backups. Delete the ones you don't need in Finder.
+The app never deletes these backups. Delete the ones you don't need in Finder.
+
+## Older versions of a save
+
+The game replaces a save when you save under the same name, and always for quick saves and autosaves. The app keeps the
+last five versions of each save that was replaced, in `Save Backups/Automatic`, in folders named by the date and time
+each one was saved. When there are more than five, the oldest is deleted.
+
+To go back to one, quit the game, press **Saves** in the launch window, and copy the file from its folder in
+`Save Backups/Automatic` into `Save`.
 
 ## Build from source
 
@@ -294,6 +303,8 @@ Built from source: delete `~/Applications/Dungeon Siege Native.app` (and `Dungeo
 - **The Dungeon Siege Benchmark** as a launcher option and tuning tool ([docs/BENCHMARK.md](docs/BENCHMARK.md)).
 - **The game's own sound and video** (Miles, Bink), recompiled from your game folder as well and playing through Core
   Audio.
+- **The game's own error messages** appear on screen, each text once per session. When one of the game's own checks fails,
+  Continue goes on playing and Quit closes the game.
 - **Crash and freeze reports** in `~/Games/DungeonSiegeNative/CrashReports`. A report also names the code that holds each
   lock and lists errors the game caught and carried on from.
 - **Backups:** `--save-collection` and `--collection` keep a whole setup (game, expansion, mods, saves, settings) in

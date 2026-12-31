@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/resource.h>
+#include <sys/clonefile.h>
 
 /* Windows lets a program keep thousands of files open. An app opened from the Finder starts with macOS's limit of 256
  * open files (a terminal usually allows far more), and past it CreateFile fails: a game with many mods and saves gets
@@ -128,6 +129,57 @@ int w32_save_backup(void)
     int ok = save_kept > 0; pthread_mutex_unlock(&save_lock); return ok;
 }
 int w32_save_backup_failed(void) { pthread_mutex_lock(&save_lock); int f = save_kept < 0; pthread_mutex_unlock(&save_lock); return f; }
+/* ---- older versions of a save ----
+ * The game writes a save as <name>.tmp, moves the old file to <name>.bak and the new one into place, so only one older
+ * version is left. Each version about to be replaced is also copied to "Save Backups/Automatic/<when it was saved>/<name>";
+ * the newest AUTO_KEEP of a name stay. Only copies in folders named by a date, as made here, are ever removed. */
+enum { AUTO_KEEP = 5 };
+static int dated(const char *n)
+{
+    static const char f[] = "0000-00-00 00.00.00";
+    for (int k = 0; f[k]; k++) if (f[k] == '0' ? n[k] < '0' || n[k] > '9' : n[k] != f[k]) return 0;
+    return !n[19] || n[19] == ' ';
+}
+static int newest_first(const void *a, const void *b) { return strcmp(*(char *const *)b, *(char *const *)a); }
+static void prune_versions(const char *root, const char *name)
+{
+    DIR *d = opendir(root); char *have[256], p[4096]; int n = 0; struct stat st; if (!d) return;
+    for (struct dirent *e; n < 256 && (e = readdir(d)); ) {
+        if (!dated(e->d_name)) continue;
+        snprintf(p, sizeof p, "%s/%s%s", root, e->d_name, name);
+        if (!lstat(p, &st) && S_ISREG(st.st_mode)) have[n++] = strdup(e->d_name);
+    }
+    closedir(d); qsort(have, (size_t)n, sizeof *have, newest_first);
+    for (int k = 0; k < n; k++) {
+        if (k >= AUTO_KEEP) {
+            snprintf(p, sizeof p, "%s/%s%s", root, have[k], name); unlink(p);
+            snprintf(p, sizeof p, "%s/%s", root, have[k]); rmdir(p);                 /* (stays if another save's copy is in it) */
+        }
+        free(have[k]);
+    }
+}
+static void keep_version(const char *save)
+{
+    const char *name = strrchr(save, '/'), *dir = name; struct stat st;
+    if (!name || !is_save(save) || lstat(save, &st) || !S_ISREG(st.st_mode) || !st.st_size) return;
+    while (dir > save && *--dir != '/') ;
+    if (dir == save) return;
+    char root[2048], to[4096], when[40]; struct tm tm; int n = snprintf(root, sizeof root, "%.*s/Save Backups", (int)(dir - save), save);
+    if (n < 0 || (size_t)n + 16 >= sizeof root) return;
+    mkdir(root, 0755); snprintf(root + n, sizeof root - (size_t)n, "/Automatic"); mkdir(root, 0755);
+    localtime_r(&st.st_mtimespec.tv_sec, &tm); strftime(when, sizeof when, "%Y-%m-%d %H.%M.%S", &tm);
+    for (int k = 1; ; k++) {
+        if (k > 1) n = snprintf(to, sizeof to, "%s/%s (%d)", root, when, k); else n = snprintf(to, sizeof to, "%s/%s", root, when);
+        if (mkdir(to, 0755) && errno != EEXIST) return;
+        snprintf(to + n, sizeof to - (size_t)n, "%s", name);
+        if (access(to, F_OK)) break;                     /* (another save's copy may be in the folder; this name's isn't replaced) */
+        if (same_file(save, to)) return;
+        if (k == 99) return;
+    }
+    if (clonefile(save, to, CLONE_NOFOLLOW) && copy_file(save, to)) { unlink(to); to[n] = 0; rmdir(to); return; }
+    struct timespec ts[2] = {st.st_atimespec, st.st_mtimespec}; utimensat(AT_FDCWD, to, ts, 0);
+    prune_versions(root, name);
+}
 
 /* A game file the game deleted: its overlay copy is gone, and the copy below (expansion layer, game folder) would show
  * through again, so an empty marker ".wh.<name>" beside it in the overlay hides it. Making the file again (an overlay
@@ -339,6 +391,7 @@ IMPL(kernel32, MoveFileA)
     if (host(c, ARG(0), a, 0) || host(c, ARG(1), b, 1)) RET(0, 2);
     if (!writable_path(a)) { w32_set_last_error(c, 5); RET(0, 2); }
     if (!stat(b, &st)) { w32_set_last_error(c, 183); RET(0, 2); }
+    keep_version(a);                                          /* a save about to be replaced (or moved away) */
     int lower = lower_copy(GS(ARG(0)), ov, 0);               /* moved away: the copy below stays hidden */
     if (lower && mark_deleted(ov)) { w32_set_last_error(c, 5); RET(0, 2); }
     if (rename(a, b)) { w32_set_last_error(c, 2); RET(0, 2); }
@@ -401,6 +454,7 @@ IMPL(kernel32, CreateFileA)
     case 5: if (!exists) { w32_set_last_error(c, 2); RET(0xffffffffu, 7); } of |= O_TRUNC; break;
     }
     if ((of & O_CREAT) && !(access & 0x40000000)) of = (of & ~O_ACCMODE) | O_RDWR;
+    if ((of & O_TRUNC) && exists && !isdir) keep_version(p);
     int fd = open(p, of, 0644);
     if (fd < 0) { w32_set_last_error(c, errno == ENOENT ? 3 : 5); RET(0xffffffffu, 7); }
     File *f = calloc(1, sizeof *f); f->fd = fd; f->is_dir = isdir; snprintf(f->path, sizeof f->path, "%s", p);
