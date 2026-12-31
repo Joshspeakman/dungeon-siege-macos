@@ -9,6 +9,7 @@
  * frustum is the part of the world kept loaded and drawn; the SeeFar mod uses 72 x 96 m, about 160%). */
 #include "w32.h"
 #include "ext.h"
+#include "pad.h"
 #include <math.h>
 #include <time.h>
 
@@ -95,10 +96,22 @@ static void camera_turn(Ctx *c)
     c->st[c->top & 7] = turn; sf(c->ebp - 0x10u, turn);
 }
 
+/* A controller's triggers zoom (pad_state.zoom, -1..1): this frame's change of the camera's distance goes where the zoom keys'
+ * share goes ([ebx+0xc4], [ebx+0x5c] = the keys' speed), so that it glides and stops at the game's own limits. */
+static void camera_zoom(Ctx *c)
+{
+    static double z; float dt = gf(c->ebp + 8); if (!(dt > 0)) return;
+    double want = pad_state.connected ? pad_state.zoom : 0; if (!want && !z) return;
+    z += (want - z) * (1 - exp(-dt / 0.06)); if (!want && fabs(z) < 0.01) z = 0;   /* eased in and out */
+    uint32_t busy = rt_r32(G_MEM, 0x7a0620u);
+    if (rt_r8(G_MEM, c->ebx + 0x89u) || rt_r8(G_MEM, c->ebx + 0x8bu) || (busy && rt_r8(G_MEM, busy + 0x54u))) { z = 0; return; }   /* zooming is locked */
+    sf(c->ebx + 0xc4u, (float)(z * dt * gf(c->ebx + 0x5cu))); sf(c->ebx + 0xc8u, 0);
+}
+
 void rt_hook(Ctx *c, uint32_t addr)
 {
     switch (addr) {
-    case 0x0047f761: camera_turn(c); break;
+    case 0x0047f761: { void pad_hold(Ctx *); pad_hold(c); camera_turn(c); camera_zoom(c); break; }
     case 0x0051c8b9:     /* the hardware profiles' shadow_tex_size has just been read (eax) */
     case 0x0064e928: {   /* the renderer's constructor has just set its shadow size ([esi+0x690]) to 64 */
         /* DS_SHADOW_RESOLUTION replaces both, so the engine's allocation, projection and copy rectangles all agree; the
@@ -158,6 +171,8 @@ int rt_override(Ctx *c, uint32_t addr)
     if (addr == 0x57470du) { void pad_frame(Ctx *); pad_frame(c); }   /* WorldTime::Update, once a frame: walking with a controller */
     if (addr == 0x5338e9u || addr == 0x694970u) { int native_override(Ctx *, uint32_t); if (native_override(c, addr)) return 1; }   /* native maths */
     if (addr == 0x5d2679u || addr == 0x5fbb3cu || addr == 0x5faf98u || addr == 0x574789u || addr == 0x5d281fu || addr == 0x5fae2eu || addr == 0x565464u || addr == 0x57470du) { int mpfeel_override(Ctx *, uint32_t); if (mpfeel_override(c, addr)) return 1; }   /* multiplayer feel */
+    if (addr == 0x5faf98u) { void pad_hold(Ctx *); pad_hold(c); }
+    if (addr == 0x5fbb3cu) { int pad_follow(Ctx *); if (pad_follow(c)) return 1; }   /* GoFollower::Update: an even stride with a controller */
     if (addr == 0x5b0a1bu || addr == 0x5bb38eu) { int savelang_override(Ctx *, uint32_t); return savelang_override(c, addr); }   /* a save from another language */
     if (addr == 0x435d1du) {                      /* a module's PE checksum and file crc (cdecl: &checksum, &crc, path) */
         int edition_identity(Ctx *, uint32_t); return edition_identity(c, addr);

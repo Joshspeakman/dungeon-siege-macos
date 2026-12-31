@@ -10,7 +10,7 @@
 //   X            health potion                           right click                    right click
 //   Y            mana potion                             mana potion
 //   LB, RB       turn the camera left, right             the same
-//   LT, RT       zoom out, in                            the same
+//   LT, RT       zoom out, in                            the same; scroll in windows with lists
 //   D-pad        left, right: previous, next character   the same
 //                up: quick weapon select, down: collect loot
 //   L3, R3       map, select the whole party             the same
@@ -141,12 +141,14 @@ static void pad_tick(GCExtendedGamepad *g, double dt)
     float sx = rx, sy = ry; if (state != 1 && len > sqrtf(rx * rx + ry * ry)) { sx = lx; sy = ly; }
     float px = pad_curve(sx), py = pad_curve(sy);
     if (px || py) { uint32_t mw, mh; dsr_mode_size(&mw, &mh); double speed = (mh ? mh : 600) * 1.3 * dt; rel_motion(px * speed, -py * speed); }
-    if (!state) return;
+    if (!state) { pad_state.zoom = 0; return; }
 
-    // the camera: turning as two fingers on a trackpad do (360 points = the rotate key held for a second), zoom as the wheel
+    // the camera: turning as two fingers on a trackpad do (360 points = the rotate key held for a second), zoom as the zoom keys (hooks.c);
+    // the wheel's steps are for windows with lists
     int turn = ((raw & PAD_RB) != 0) - ((raw & PAD_LB) != 0);
     if (turn) w32_camera_turn(turn * 360.0 * dt);
     static double zoom; float z = (rt > 0.1f ? rt : 0) - (lt > 0.1f ? lt : 0);
+    int lists = state == 2 && pad_state.lists; pad_state.zoom = lists ? 0 : z; if (!lists) z = 0;
     if (!z) zoom = 0;
     for (zoom += z * dt * 12; zoom >= 1 || zoom <= -1;) { int d = zoom > 0 ? 1 : -1; zoom -= d; post(0x20a, ((uint32_t)(int16_t)(120 * d) << 16) | mk(), pos_lp()); }
 }
