@@ -58,6 +58,7 @@
   "rt_opt": "-O1",
   "frameworks": [
     "GameController",
+    "CoreHaptics",
     "AppKit",
     "Metal",
     "QuartzCore",

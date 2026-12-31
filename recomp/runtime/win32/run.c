@@ -23,6 +23,7 @@ int w32_prepare(const char *exe, const char *game_dir, const char *drive_c, cons
         extern int w32_loa_docs; w32_loa_docs = 1;
         loa_register(); ext_install();
     }
+    { void rumble_listen(void); rumble_listen(); }                     /* what shakes the ground */
     w32_seh_init();
     uint32_t stk = vm_alloc(0, 1u << 20, 0x3000, 4);
     memset(&game_ctx, 0, sizeof game_ctx);

@@ -225,7 +225,7 @@ menu art. Choose and press **Play** (or Return); every choice is remembered.
   and Shadow Edges for sharper, softer character shadows. They're written into the game's settings when you press
   Play, so the in-game Video page needn't be used.
 - **Options:** Environmental Audio → Standard or EAX. EAX uses the game's environmental settings for native Core Audio reverb and positional effects.
-  Controller → On or Off ([docs/CONTROLLER.md](docs/CONTROLLER.md)).
+  Controller → On, On without rumble, or Off ([docs/CONTROLLER.md](docs/CONTROLLER.md)).
 - **Mods:** a tick list per game, and an *Open Mods Folder* button ([docs/MODS.md](docs/MODS.md)).
   Before playing, the launcher checks your saves: if one was made with a mod that is now off or no longer installed
   (loading it without the mod can crash the game), it says which, and offers to turn them back on.
@@ -239,7 +239,8 @@ network, and the firewall (if it is on) whether it may accept incoming connectio
 In the game the mouse or trackpad controls the cursor, a two-finger click is a right click, sliding two
 fingers forward or back zooms, and sliding them left or right turns the camera. The game's keyboard shortcuts work as on Windows; **Cmd+Tab** switches away and **Cmd+Q** quits.
 A controller works too: it walks, targets the nearest enemy, casts, gives the companions orders, and has two more camera
-views, over the shoulder and first person. Up to four players can share the screen, each with a controller and a
+views, over the shoulder and first person. Its D-pad goes through the menus and windows, and it rumbles with blows and
+shaking ground. Up to four players can share the screen, each with a controller and a
 character of the party, and can join or leave at any time. A player who joins when nobody is free makes a new character.
 The buttons are listed in [docs/CONTROLLER.md](docs/CONTROLLER.md).
 

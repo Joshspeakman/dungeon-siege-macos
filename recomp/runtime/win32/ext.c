@@ -36,6 +36,13 @@ uint32_t ext_export(const char *mangled)
     return 0;
 }
 
+/* FuBi looks at each function's first byte (following incremental-link jumps): our thunks must be readable */
+void ext_readable(void)
+{
+    static int done; if (done) return; done = 1;
+    mprotect(G_MEM + THUNK_BASE, MAX_THUNKS * 16, PROT_READ | PROT_WRITE);
+    memset(G_MEM + THUNK_BASE, 0xcc, MAX_THUNKS * 16);
+}
 /* the export directory, rebuilt with our functions appended */
 int ext_install(void)
 {
@@ -64,9 +71,7 @@ int ext_install(void)
     rt_w32(G_MEM, nd + 20, tf); rt_w32(G_MEM, nd + 24, tn);
     rt_w32(G_MEM, nd + 28, nf - base); rt_w32(G_MEM, nd + 32, nn - base); rt_w32(G_MEM, nd + 36, no - base);
     rt_w32(G_MEM, dd, nd - base); rt_w32(G_MEM, dd + 4, size);
-    /* FuBi looks at each function's first byte (following incremental-link jumps): our thunks must be readable */
-    mprotect(G_MEM + THUNK_BASE, MAX_THUNKS * 16, PROT_READ | PROT_WRITE);
-    memset(G_MEM + THUNK_BASE, 0xcc, MAX_THUNKS * 16);
+    ext_readable();
     if (getenv("DS_EXTLOG")) fprintf(stderr, "ext: %d engine functions added to the export table\n", n_ext);
     return n_ext;
 }

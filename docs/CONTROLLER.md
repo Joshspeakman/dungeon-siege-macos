@@ -46,14 +46,34 @@ A spell for enemies goes to the target. A healing or helping spell goes to the p
 
 | Button | What it does |
 |---|---|
+| D-pad | Moves the pointer to the next button, line or item that way. Held, it goes on. Left and right move a slider |
 | Either stick | Moves the pointer |
 | A, X | Left click, right click |
 | B | Escape: closes the window |
 | LT, RT | Zoom out, in; scroll in the journal, load, save and options windows |
-| LB, RB | Turn the camera |
+| LB, RB | With the inventory or another window open: the previous, next party member |
 
-D-pad left, right and down, left stick pressed, Menu and View do the same as in the world. In the front-end menus Menu is
-Escape.
+Left stick pressed, Menu and View do the same as in the world. In the front-end menus Menu is Escape.
+
+The first press goes to an item in the bags, a line of the list, or the main button of the window. A list scrolls when the
+D-pad goes past its first or last visible line. To move an item, press A on it, go to its new place and press A again:
+while an item is held, the D-pad goes square by square through the bags, and to the worn items and the portraits.
+
+## Rumble
+
+Each player's own controller rumbles for what their character does and for what happens to them:
+
+| What | How it feels |
+|---|---|
+| Hitting with a weapon | By the weapon: a dagger is light and short, a sword or axe is stronger, a hammer is heavy and dull. With two hands it is stronger and longer |
+| A miss | A faint tick |
+| Killing an enemy | A long, deep one |
+| A bow shot, a spell | A light one when it hits. Combat magic is stronger than nature magic |
+| Being hit | By the share of health lost |
+| Falling, a new level | A long one |
+| The ground shaking | For every player, by how hard the picture shakes |
+
+The launch window's **Options: Controller** has "On, no rumble". Rumble needs a controller with motors that macOS can use.
 
 ## The party
 
@@ -174,6 +194,13 @@ another order while walking, the walk waits until that is done or the stick is t
   The game also moves the camera by the party's place of the frame before. With frames of unequal length the characters
   then hop to and fro on the screen and look doubled, so the camera is given the party's place in the same frame, right
   after it has moved (`GoParty::Update`). `DS_STOCK_CAMERA=1` keeps the game's own.
+- `recomp/runtime/win32/menus.c` finds what can be pointed at in the windows that are open, by looking through the game's own
+  window list the way the game does for the mouse. A press picks the nearest thing that way, and the host moves the pointer
+  there. The game sees an ordinary mouse.
+- `recomp/runtime/win32/rumble.c` listens to the messages the game sends its characters (hits, misses, wounds, deaths, new
+  levels) and works out how strong, how sharp and how long each one is. The shaking of the ground comes from the scripts'
+  calls to `CameraAgent::SubmitCameraOffset`. `recomp/host/rumble.h` plays them on the player's controller (CoreHaptics).
+  `DS_RUMBLE=0` turns it off.
 - With no controller connected, or with the setting off (`DS_CONTROLLER=0`), the controller and walking code doesn't run.
 
 Test mode (`DS_TEST=1`) has script commands that stand in for a controller: `stick:x,y` and `rstick:x,y` (percent, y up,

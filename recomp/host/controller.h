@@ -8,11 +8,11 @@
 //   A            attack, talk, open, pick up; held: aim   left click                       left click
 //   B            melee or ranged weapon                   Escape                           Escape
 //   X, Y         first spell, second spell                X: right click                   X: right click
-//   LB, RB       previous, next target                    turn the camera
+//   LB, RB       previous, next target                    previous, next character
 //   LB held      the right stick moves the pointer, A and X click
 //   LT, RT       health potion, mana potion               zoom; scroll in windows with lists
-//   D-pad        left, right: previous, next character    the same
-//                up: the party's stance; held: orders
+//   D-pad        left, right: previous, next character    to the next button, line, item    the same
+//                up: the party's stance; held: orders     that way (runtime/win32/menus.c)
 //                down: collect loot
 //   L3           map                                      the same
 //   R3           next view; held: the whole party
@@ -26,6 +26,8 @@
 // More players: another controller joins in the world with A or Menu and gets a character of the party that nobody plays.
 // Its Menu, held, leaves again, and so does switching it off. In the world it has the buttons above for its own character;
 // the camera is everybody's (the first player's stick goes first), and in windows and menus all the controllers move the one pointer.
+//
+// Rumble: runtime/win32/rumble.c says what is felt, rumble.h plays it.
 //
 // The controllers are read 250 times a second on the main thread, where the keyboard and mouse come in too, and only
 // while one is connected. DS_CONTROLLER=0 (the launch window's Controller row) turns all of it off. Test mode: the
@@ -89,16 +91,18 @@ static void pad_press(int b, uint32_t bit, int state)
 {
     static const struct { uint32_t b; const char *cmd; int vk; } cmds[] = {
         {PAD_LT, "party_heal_body_with_potions", 'H'}, {PAD_RT, "party_heal_magic_with_potions", 'M'}, {PAD_LEFT, "select_last_player", 0xbc},
-        {PAD_RIGHT, "select_next_player", 0xbe}, {PAD_DOWN, "collect_loot", 'Z'},
+        {PAD_RIGHT, "select_next_player", 0xbe}, {PAD_LB, "select_last_player", 0xbc}, {PAD_RB, "select_next_player", 0xbe}, {PAD_DOWN, "collect_loot", 'Z'},
         {PAD_LS, "toggle_mini_map", 0x09}, {PAD_MENU, "game_pause", 0x20}, {PAD_VIEW, "inventory", 'I'}};
     const uint32_t played = PAD_A | PAD_B | PAD_X | PAD_Y | PAD_LB | PAD_RB | PAD_UP | PAD_RS;   // by play.c in the world
     int vk = 0;
     const uint32_t own = pad_state.players > 1 ? PAD_LT | PAD_RT | PAD_LEFT | PAD_RIGHT | PAD_DOWN : 0;   // with others at the screen each does these for their own character
     int clicks = pad_state.pointer && (bit & (PAD_A | PAD_X));
     if (state == 4 || (state == 1 && (bit & (played | own)) && !clicks)) { pad_state.p[0].press[b]++; return; }
+    if (state != 1 && pad_state.stops && (bit & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT))) { pad_state.nav[b - 6]++; return; }   // to the next thing in the menu that way (menus.c)
     if (bit == PAD_A) { pad_down[b].what = DO_CLICK; pad_click(0, 1); return; }
     if (bit == PAD_X) { pad_down[b].what = DO_RCLICK; pad_click(1, 1); return; }
     if ((bit & (PAD_LT | PAD_RT)) && state != 1) return;
+    if ((bit & (PAD_LB | PAD_RB)) && state != 2) return;                 // (with a window open they show the next character's)
     if (bit == PAD_B || (bit == PAD_MENU && !state)) vk = 0x1b;
     else if (state) for (size_t k = 0; k < sizeof cmds / sizeof *cmds; k++) if (cmds[k].b == bit) vk = pad_binding(cmds[k].cmd, cmds[k].vk);
     if (vk) { pad_down[b].what = DO_KEY; pad_down[b].vk = (uint8_t)vk; pad_key(vk, 1); }
@@ -226,11 +230,13 @@ static void pad_other(int k, int state, int turned, PadIn *all)
     if (hit & PAD_LS) pad_tap(pad_binding("toggle_mini_map", 0x09));
     for (int b = 0; b < 16; b++) if ((hit >> b & 1) && !((1u << b) & (PAD_MENU | PAD_LS))) p->press[b]++;
 }
+#include "rumble.h"
 static void pad_tick(int here, double dt)
 {
     static uint32_t prev, bags; static int was;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     int state = ts.tv_sec + ts.tv_nsec / 1e9 - pad_state.seen < 0.5 ? pad_state.in_game : 0, turned = (state == 1) != (was == 1); was = state;   // (the world stands still: a menu, a load)
+    rumble_tick(here && state == 1);
     PadIn in = {0};
     if (here) {
         for (int k = 1; k < PLAYERS; k++) if (pad_state.refused >> k & 1) { if (pad_state.p[k].joined) { pad_leave(k); pad_sort(); } pad_state.refused &= ~(1u << k); }
@@ -265,6 +271,9 @@ static void pad_tick(int here, double dt)
         else if (was && !is) pad_release(b);
     }
     if (!(raw & both)) together = 0;
+    static double again; static uint32_t to;                             // the D-pad held in a menu goes on; and the pointer goes where the game's side found the next thing
+    if (state != 1 && pad_state.stops) for (int b = 6; b < 10; b++) if ((raw >> b & 1) && (prev >> b & 1) && now - since[b] > 0.4 && now - again > 0.1) { pad_state.nav[b - 6]++; again = now; }
+    if (to != pad_state.to) { to = pad_state.to; if (state != 1) { rel_motion(pad_state.by_x, pad_state.by_y); pad_moved = 0; } }
     prev = raw; pad_state.p[0].held = raw;
 
     // the left stick walks in the world and the right one is the camera; elsewhere both move the pointer
@@ -284,7 +293,7 @@ static void pad_tick(int here, double dt)
     }
     pad_state.look = pad_state.zoom = pad_state.turn = 0;
     if (!state || state == 4) return;
-    int turn = ((raw & PAD_RB) != 0) - ((raw & PAD_LB) && !lb);
+    int turn = state == 3 ? ((raw & PAD_RB) != 0) - ((raw & PAD_LB) && !lb) : 0;
     if (turn) w32_camera_turn(turn * 360.0 * dt);
     static double zoom; float z = (rt > 0.1f ? rt : 0) - (lt > 0.1f ? lt : 0);   // the wheel's steps are for windows with lists
     int lists = state == 2 && pad_state.lists; pad_state.zoom = lists ? 0 : z; if (!lists) z = 0;

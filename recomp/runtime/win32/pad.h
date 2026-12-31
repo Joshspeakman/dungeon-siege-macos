@@ -13,6 +13,10 @@ typedef struct {
     uint32_t press[16];     /* host: how often each button (bit k of PAD_*) has gone down in the world or with the orders open */
     uint32_t held;          /* host: the buttons that are down */
 } PadPlayer;
+enum { SHOCKS = 16 };
+typedef struct {            /* what a player's hands feel (rumble.c): the last SHOCKS of them, the newest at n - 1 */
+    uint32_t n; struct { float power, sharp, time; } s[SHOCKS];   /* 0..1; 0 a thud, 1 a click; seconds until it has faded */
+} PadShocks;
 typedef struct {
     int connected;          /* host: a controller is there; 0 = nothing on the game's side runs */
     int hands;              /* host: it was used last, not the mouse: no pointer in the world, and the target is marked */
@@ -31,8 +35,14 @@ typedef struct {
     int in_game;            /* game: 0 outside the world, 1 walking about, 2 a game window (inventory, shop, options...) is open, 3 paused, 4 the orders are open, or a character is being made */
     uint8_t typed[32];      /* host: what is typed while a character is made: letters (Windows-1252), 1-4 the arrow keys up, down, left, right, 8, 13, 27 */
     uint32_t typed_n;       /* host: how many so far */
+    int stops;              /* game: how many things there are to point at in the menu or window that is open (menus.c); the D-pad goes from one to the next */
+    uint32_t nav[4];        /* host: how often the D-pad was pressed for that: up, down, left, right */
+    uint32_t to;            /* game: one more each time the pointer is to be moved by by_x, by_y (game pixels) */
+    int by_x, by_y;
     int lists;              /* game: the open window may hold a list (journal, load and save, options): the triggers scroll it */
     int view;               /* game: the camera, 0 the game's own, 1 over the shoulder, 2 the hero's eyes */
+    PadShocks shocks[PLAYERS];   /* game */
+    float ground;           /* game: how much the ground shakes, 0..1, for everybody */
     double seen;            /* game: when in_game was last written (CLOCK_MONOTONIC seconds) */
 } PadState;
 extern volatile PadState pad_state;

@@ -4,6 +4,7 @@
 //   DungeonSiegeNative --exe <DungeonSiege.exe> --game <game folder> --data <folder for C: and saved files>
 #import <AppKit/AppKit.h>
 #import <GameController/GameController.h>
+#import <CoreHaptics/CoreHaptics.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #ifndef DS_BUILD

@@ -812,7 +812,8 @@ M(dev_EnumTextureFormats, 3)
 END
 M(dev_BeginScene, 1) uint32_t *p = cmd_begin(DSR_SCENE, 4); p[0] = 1; cmd_end(); RET(DD_OK, 1); END
 void creator_scene(Ctx *c);                                          /* creator.c */
-M(dev_EndScene, 1) creator_scene(c); uint32_t *p = cmd_begin(DSR_SCENE, 4); p[0] = 0; cmd_end(); RET(DD_OK, 1); END
+void menus_frame(Ctx *c);                                            /* menus.c */
+M(dev_EndScene, 1) creator_scene(c); menus_frame(c); uint32_t *p = cmd_begin(DSR_SCENE, 4); p[0] = 0; cmd_end(); RET(DD_OK, 1); END
 M(dev_GetDirect3D, 2) ME(DDevice, O_DEV) rt_w32(G_MEM, ARG(1), me->dd->g_d3d); me->dd->ref++; RET(DD_OK, 2); END
 M(dev_SetRenderTarget, 3) ME(DDevice, O_DEV) DSurface *s = obj(ARG(1), O_SURF); if (s) { me->rt = s; emit_rt(me); } RET(DD_OK, 3); END
 M(dev_GetRenderTarget, 2) ME(DDevice, O_DEV) rt_w32(G_MEM, ARG(1), me->rt->g_surf); surf_addref(me->rt); RET(DD_OK, 2); END

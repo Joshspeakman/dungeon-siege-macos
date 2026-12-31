@@ -4,6 +4,7 @@
 #include "w32.h"
 
 void ext_add(const char *mangled, void (*fn)(Ctx *));   /* register before ext_install() */
+void ext_readable(void);                                  /* FuBi looks at the first byte of every function: before one of ours is in the table */
 int ext_install(void);                                    /* rebuild the export table FuBi reads */
 uint32_t ext_export(const char *mangled);                 /* a base-engine export's address (0 if absent) */
 uint32_t ext_thiscall(Ctx *c, uint32_t fn, uint32_t self, int nargs, const uint32_t *args);

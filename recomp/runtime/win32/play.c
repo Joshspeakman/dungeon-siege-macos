@@ -26,7 +26,7 @@ typedef struct {
     uint32_t go, goid; int in;                                       /* the character, 0: none; it was said that this player is here */
     uint32_t target, thing;                                          /* goids; 0: none */
     int chosen; double looked;                                       /* the target was picked with a button: it stays until it is dead or far away */
-    double ordered_at; uint32_t facing_at, cast_on, weapon;          /* the last order, and the enemy it was for: face(); the enemy the last spell was for; the hands before a spell was in them */
+    double ordered_at; uint32_t facing_at, cast_on, spell, weapon;          /* the last order, and the enemy it was for: face(); the enemy the last spell was for, and the spell; the hands before a spell was in them */
     uint32_t seen[16], played, clicks; int down[16]; double since[16];   /* down: pressed in the world, and still held */
     int armed, aiming, nrange; uint32_t range[24]; double pressed, flicked; float flick_x, flick_y;   /* A is down; it marks everybody in range; the stick's last step */
 } Player;
@@ -360,7 +360,7 @@ static void cast(Ctx *c, uint32_t hero, uint32_t which, double now)
         uint32_t g[4] = {at, fbits(3.0f), 1, 0}; if (!(ext_thiscall(c, 0x663232u, ENGINE(), 4, g) & 0xff)) memcpy(GP(at), GP(hp), 16);
         uint32_t a[6] = {k.cast_at, 1, en.clear, en.human, at, GOID(spell)}; req = w32_callback(c, 0x5e8460u, 6, a);
     }
-    if (req) { ext_thiscall(c, FX("?RSDoJob@GoMind@@QAEXABUJobReq@@@Z"), mind, 1, &req); pad_ordered(ME); P->ordered_at = now; if (on && on == foe) P->cast_on = P->facing_at = P->target; LOG("casts %s on %08x\n", nm, on); }
+    if (req) { ext_thiscall(c, FX("?RSDoJob@GoMind@@QAEXABUJobReq@@@Z"), mind, 1, &req); pad_ordered(ME); P->ordered_at = now; P->spell = GOID(spell); if (on && on == foe) P->cast_on = P->facing_at = P->target; LOG("casts %s on %08x\n", nm, on); }
     c->esp = esp;
 #undef CASTABLE
 }
@@ -658,6 +658,7 @@ static int buttons(Ctx *c, int state, uint32_t *m, int n)
     }
     return state;
 }
+void rumble_frame(Ctx *c);                             /* rumble.c */
 int play_frame(Ctx *c, int state, uint32_t *m, int n)                 /* state as PadState.in_game; what it is after this */
 {
     uint32_t app = rt_r32(G_MEM, 0x79cf74u), ws = rt_r32(G_MEM, rt_r32(G_MEM, 0x7a05c0u) + 0x20); if (app) { pad_state.at_x = rt_rf32(G_MEM, app + 0x154); pad_state.at_y = rt_rf32(G_MEM, app + 0x158); }
@@ -671,8 +672,14 @@ int play_frame(Ctx *c, int state, uint32_t *m, int n)                 /* state a
     static int hello; if (hello != pad_state.hello && state == 1) { hello = pad_state.hello; say("Another controller: press A on it to join in"); }
     for (int k = 0; k < PLAYERS; k++) { P = &players[k]; if (!k || P->go) state = buttons(c, state, m, n); }
     for (int k = 0; k < PLAYERS; k++) { P = &players[k]; show_target(c); }
-    P = players; return state;
+    P = players; if (P->go) rumble_frame(c); return state;
 }
+uint32_t play_go(int k) { return players[k].go; }
+uint32_t play_spell(Ctx *c, int who)                                  /* the spell that player's character is casting, 0: none */
+{
+    uint32_t go = players[who].go, mind = go ? GO_MIND(go) : 0, job = mind ? front_job(c, mind) : 0; return mind && (job == k.cast || job == k.cast_at) ? go_of(c, players[who].spell) : 0;
+}
+int play_who(uint32_t go) { for (int k = 0; k < PLAYERS; k++) if (go && players[k].go == go) return k; return -1; }
 /* the world was left, or is loaded again: nobody in it is there any more */
 void play_left(Ctx *c)
 {
