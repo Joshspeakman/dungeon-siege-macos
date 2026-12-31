@@ -226,8 +226,8 @@ The full table of settings and their choices is in [docs/INSTALL.md](docs/INSTAL
 The first time you host or look for a multiplayer game, macOS asks whether Dungeon Siege may find devices on your local
 network, and the firewall (if it is on) whether it may accept incoming connections. Allow both.
 
-In the game the mouse or trackpad controls the cursor, a two-finger click is a right click, and two-finger scrolling
-zooms. The game's keyboard shortcuts work as on Windows; **Cmd+Tab** switches away and **Cmd+Q** quits. Controllers are
+In the game the mouse or trackpad controls the cursor, a two-finger click is a right click, sliding two
+fingers forward or back zooms, and sliding them left or right turns the camera. The game's keyboard shortcuts work as on Windows; **Cmd+Tab** switches away and **Cmd+Q** quits. Controllers are
 not supported.
 
 EAX is implemented in software on the Mac: the original Miles provider feeds DirectSound3D and EAX 1.0/2.0 properties into the native mixer. Room decay, early reflections, high-frequency damping, source positioning, distance, cones, Doppler, obstruction and occlusion are processed before Core Audio output. The game controls which sounds enter the room effect, so dry areas and sounds remain dry. This reproduces the environmental behavior, not the exact sound of a particular Creative card. The setting is shared with the game's `eax_enabled` preference.

@@ -21,6 +21,7 @@
 #include "../../src/dsr/dsr_proto.h"
 #include "../../src/dsr/dsr_shm.h"
 #include "../runtime/win32/w32.h"
+#include "two_finger.h"
 
 int  w32_prepare(const char *exe, const char *game_dir, const char *drive_c, const char *overlay);
 uint32_t w32_run(char *msg, size_t cap);
@@ -175,6 +176,7 @@ static void motion_tick(void)
 }
 /* "type" action: each character as a keyDown/keyUp NSEvent sent to the window; {esc} {enter} {bs} for keys */
 static void type_text(NSString *text);
+static void slide_event(double x, double y, int first);
 /* DS_CMDFILE=<path> (test mode): lines appended to the file while the game runs ("click:400,290", "type:Name",
  * "key:13", "shot:/tmp/a.png", ...) are carried out from the next frame on: for tests driven from outside.
  * "lag:100,20" sets the DP8_LAG simulator; "peek:7a05fc,a8,13" prints game memory: the dword at the first (hex) address, then each further offset added to the
@@ -230,6 +232,10 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
             fprintf(stderr, "DungeonSiegeNative: peek %s = 0x%08x (byte 0x%02x)\n", a->path, v, v & 0xff);
         }
         else if (!strcmp(a->kind, "wheel") && fno >= a->frame && fno < a->frame + (uint32_t)abs(a->x)) post(0x20a, ((uint32_t)(int16_t)(a->x > 0 ? 120 : -120) << 16), pos_lp());   /* x notches */
+        else if (!strcmp(a->kind, "scroll") && fno >= a->frame && fno < a->frame + 60) {   /* scroll:x,y: two fingers slid x points right, y forward over 60 frames, through the window's own handler */
+            int first = fno == a->frame; double x = a->x / 60.0, y = a->y / 60.0;
+            dispatch_async(dispatch_get_main_queue(), ^{ slide_event(x, y, first); });
+        }
         else if (!strcmp(a->kind, "type") && fno == a->frame) {   /* real NSEvents through the window (keyboard path) */
             NSString *text = @(a->path);
             dispatch_async(dispatch_get_main_queue(), ^{ type_text(text); });
@@ -268,6 +274,7 @@ static uint32_t mk(void)
     return buttons | ((f & NSEventModifierFlagShift) ? 4 : 0) | ((f & NSEventModifierFlagControl) ? 8 : 0);
 }
 void w32_move_cursor(int dx, int dy, int w, int h, int *ox, int *oy); void w32_get_cursor(int *x, int *y);
+void w32_camera_turn(double points);          /* two fingers slid sideways, + to the right (runtime/win32/hooks.c) */
 static uint32_t pos_lp(void) { int x, y; w32_get_cursor(&x, &y); return ((uint32_t)y << 16) | ((uint32_t)x & 0xffff); }
 static void key_event(uint16_t code, int down, int repeat)
 {
@@ -346,7 +353,14 @@ static void rel_motion(double gx, double gy)
 - (void)otherMouseUp:(NSEvent *)e { buttons &= ~0x10u; w32_keys[4] = 0; post(0x208, mk(), pos_lp()); }
 - (void)scrollWheel:(NSEvent *)e
 {
-    static double acc; acc += e.hasPreciseScrollingDeltas ? e.scrollingDeltaY / 10.0 : e.scrollingDeltaY;
+    double dy = e.scrollingDeltaY;
+    if (e.phase != NSEventPhaseNone || e.momentumPhase != NSEventPhaseNone) {   /* fingers on a trackpad or Magic Mouse; a mouse wheel only zooms */
+        static TwoFinger slide; double dx = e.directionInvertedFromDevice ? e.scrollingDeltaX : -e.scrollingDeltaX;   /* + = fingers to the right, whatever the scroll direction setting */
+        int way = two_finger(&slide, (e.phase & (NSEventPhaseBegan | NSEventPhaseMayBegin)) != 0, &dx, &dy);
+        if (way == TF_TURN && e.momentumPhase == NSEventPhaseNone) w32_camera_turn(dx);   /* the turn ends with the fingers */
+        if (way != TF_ZOOM) return;
+    }
+    static double acc; acc += e.hasPreciseScrollingDeltas ? dy / 10.0 : dy;
     while (acc >= 1 || acc <= -1) { int d = acc > 0 ? 1 : -1; acc -= d; post(0x20a, ((uint32_t)(int16_t)(120 * d) << 16) | mk(), pos_lp()); }
 }
 - (void)keyDown:(NSEvent *)e
@@ -466,6 +480,20 @@ static void ensure_resolution(const char *drive_c)
     fprintf(stderr, "DungeonSiegeNative: resolution %dx%d (%s)\n", w, h, path);
 }
 
+/* "scroll" action: one step of a two-finger slide as the trackpad reports it, handed to the game's view (nowhere else) */
+static void slide_event(double x, double y, int first)
+{
+    static double fx, fy; if (first) fx = fy = 0;
+    fx += x; fy += y; int dx = (int)fx, dy = (int)fy; fx -= dx; fy -= dy;
+    for (int flip = 0; flip < 2; flip++) {
+        CGEventRef g = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, dy, flip ? -dx : dx); if (!g) return;
+        CGEventSetIntegerValueField(g, kCGScrollWheelEventIsContinuous, 1);
+        CGEventSetIntegerValueField(g, kCGScrollWheelEventScrollPhase, first ? kCGScrollPhaseBegan : kCGScrollPhaseChanged);
+        NSEvent *e = [NSEvent eventWithCGEvent:g]; CFRelease(g);
+        if (e.directionInvertedFromDevice != !flip) continue;          /* x is where the fingers go: turned round without "natural" scrolling */
+        [win.contentView scrollWheel:e]; return;
+    }
+}
 static void type_text(NSString *text)
 {
     static const struct { unichar ch; uint16_t code; } letters[] = {{'a',0},{'s',1},{'d',2},{'f',3},{'h',4},{'g',5},{'z',6},{'x',7},{'c',8},{'v',9},

@@ -9,6 +9,8 @@
  * frustum is the part of the world kept loaded and drawn; the SeeFar mod uses 72 x 96 m, about 160%). */
 #include "w32.h"
 #include "ext.h"
+#include <math.h>
+#include <time.h>
 
 float w32_draw_distance = 1.0f;
 
@@ -69,9 +71,34 @@ static void skrit_message(Ctx *c)
     fprintf(stderr, "skrit %s: %s%s%s\n", level >= 2 ? "error" : level == 1 ? "warning" : "note", *file ? file : "", *file ? ": " : "", msg);
 }
 
+/* Two fingers slid sideways turn the camera (host/main.m scrollWheel:). 360 points turn it as far as holding the game's
+ * rotate key for a second, so the game's Camera Sensitivity slider sets both; to the right is the Rotate Right key's way. */
+static pthread_mutex_t turn_lock = PTHREAD_MUTEX_INITIALIZER; static double turn_left; static uint64_t turn_at;
+void w32_camera_turn(double points)
+{
+    pthread_mutex_lock(&turn_lock); turn_left += points / 360.0; turn_at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); pthread_mutex_unlock(&turn_lock);
+}
+/* The camera update (0x47f433, this = ebx, float seconds) at 0x47f761: this frame's turn, with the rotate keys' share, is on
+ * the FPU stack and in [ebp-0x10] (the two camera modes read one each). */
+static void camera_turn(Ctx *c)
+{
+    float dt = gf(c->ebp + 8); if (!(dt > 0)) return;                /* a camera being placed, not a frame */
+    pthread_mutex_lock(&turn_lock);
+    if (turn_left != 0 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - turn_at > 500000000ull) turn_left = 0;   /* slid while no camera was running */
+    double t = fabs(turn_left) < 0.0005 ? turn_left : turn_left * (1 - exp(-dt / 0.03)); turn_left -= t;   /* spread over the next frames: slides arrive less often than frames */
+    uint32_t input = rt_r32(G_MEM, 0x7a0608u), busy = rt_r32(G_MEM, 0x7a0620u);
+    if (rt_r8(G_MEM, c->ebx + 0x88u) || (busy && rt_r8(G_MEM, busy + 0x54u))) t = turn_left = 0;   /* turning is locked, or the rotate keys are being ignored */
+    pthread_mutex_unlock(&turn_lock);
+    if (t == 0) return;
+    t *= gf(c->ebx + 0x50u);                                          /* the keys' speed, radians a second */
+    float turn = (float)(c->st[c->top & 7] + (input && rt_r8(G_MEM, input + 0x53u) ? t : -t));   /* +0x53: the game's invert option */
+    c->st[c->top & 7] = turn; sf(c->ebp - 0x10u, turn);
+}
+
 void rt_hook(Ctx *c, uint32_t addr)
 {
     switch (addr) {
+    case 0x0047f761: camera_turn(c); break;
     case 0x0051c8b9:     /* the hardware profiles' shadow_tex_size has just been read (eax) */
     case 0x0064e928: {   /* the renderer's constructor has just set its shadow size ([esi+0x690]) to 64 */
         /* DS_SHADOW_RESOLUTION replaces both, so the engine's allocation, projection and copy rectangles all agree; the

@@ -193,8 +193,8 @@ The banner at the top is Dungeon Siege's key art, downloaded by the installer fr
 (`~/Games/DungeonSiegeNative/art`; not part of this project). Without it (or with `--no-downloads`) the window shows
 its title plaque instead.
 
-In the game: the mouse or trackpad controls the game's cursor; two-finger click is right click; two-finger scroll
-zooms. All keyboard shortcuts work as on Windows. **Cmd+Tab** switches away, **Cmd+Q** quits.
+In the game: the mouse or trackpad controls the game's cursor; two-finger click is right click; sliding two
+fingers forward or back zooms, and left or right turns the camera (the game's Camera Sensitivity and invert options apply). All keyboard shortcuts work as on Windows. **Cmd+Tab** switches away, **Cmd+Q** quits.
 
 With the SeeFar mod installed: at Original view distance the mod works as before; at any farther setting the game
 uses the built-in view distance instead (the mod's file is set aside for that session, not deleted).
