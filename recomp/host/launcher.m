@@ -1401,7 +1401,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     DSSection *options = [DSSection new]; options.title = @"Options"; options.rows = @[eaxRow, padRow];
     options.summary = ^NSString * { return [NSString stringWithFormat:@"%@ · Controller %@", eaxRow.choices[eaxRow.index][@"label"], padRow.index ? @"off" : @"on"]; };
     options.caption = @"Controller: the left stick walks, the right stick turns the camera and zooms. A attacks the marked enemy, or talks, opens and picks up; "
-                       "X and Y cast the two spells, B swaps sword and bow, LT and RT drink health and mana, LB and RB pick another enemy. D-pad: left and right "
+                       "X and Y cast the two spells, B swaps sword and bow, LT and RT drink health and mana, LB and RB pick another enemy; with LB held the right stick moves the pointer, A and X click. D-pad: left and right "
                        "change the hero, down collects loot, up changes the companions' stance (held: all orders). R3 changes the view, L3 opens the map, "
                        "Menu pauses, View opens the inventory. View and Menu held together quit the game.";
     DSSection *display = [DSSection new], *graphics = [DSSection new], *modsSec = [DSSection new], *updSec = [DSSection new];

@@ -15,6 +15,7 @@ names below are the Xbox ones.
 | B | Swaps the melee and the ranged weapon |
 | LT, RT | Drink Health Potion, Drink Mana Potion |
 | LB, RB | Pick the enemy to the left, to the right |
+| LB held | The right stick moves the pointer instead of the camera. A is the left click, X the right click |
 | D-pad left, right | Play the previous, next party member |
 | D-pad down | Collect Loot |
 | D-pad up | Next stance for the companions. Held: the orders wheel |
@@ -27,6 +28,9 @@ names below are the Xbox ones.
 The nearest enemy ahead of the hero is the target. It has a red mark on the ground, and its name and health are at the
 top of the screen. Things and people have a mark too, with what A does. An enemy picked with LB or RB stays the target
 until it is dead or far away.
+
+With LB held the pointer starts in the middle of the screen, and the marks are the ones under the pointer. Letting go
+gives the right stick back to the camera.
 
 A spell for enemies goes to the target. A healing or helping spell goes to the party member with the least health.
 

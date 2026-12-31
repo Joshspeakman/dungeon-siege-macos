@@ -167,7 +167,7 @@ static void look_about(Ctx *c, uint32_t hero, double now)            /* ten time
 }
 static void show_target(Ctx *c)                                      /* its name, and what A would do with it */
 {
-    static uint32_t was; static double at; uint32_t is = target ? target : thing, go = go_of(c, is); double now = now_s();
+    static uint32_t was; static double at; uint32_t is = pad_state.pointer ? 0 : target ? target : thing, go = go_of(c, is); double now = now_s();
     if (go && target) pad_hud.life = (float)ext_thiscall_f(c, FX("?GetLifeRatio@GoAspect@@QBEMXZ"), ASPECT(go), 0, 0);
     if (is == was && (!go || now - at < 1)) return;
     was = is; at = now; char nm[48] = "", t[64] = ""; int named = go && name_of(c, go, nm, sizeof nm);
@@ -209,7 +209,7 @@ static void aim(Ctx *c)                                              /* and the 
     drawn.was_x = rt_rf32(G_MEM, app + 0x154); drawn.was_y = rt_rf32(G_MEM, app + 0x158); drawn.on = 1;
     rt_wf32(G_MEM, app + 0x154, 0); rt_wf32(G_MEM, app + 0x158, NOWHERE); mark(c);
 }
-void play_draw(Ctx *c) { if (pad_state.connected && pad_state.hands && pad_state.in_game == 1 && pad_hero) aim(c); }   /* view.c: right before a frame is drawn */
+void play_draw(Ctx *c) { if (pad_state.connected && pad_state.hands && !pad_state.pointer && pad_state.in_game == 1 && pad_hero) aim(c); }   /* view.c: right before a frame is drawn */
 void play_drawn(Ctx *c)                                              /* and at the start of the next one: the pointer is the player's again */
 {
     if (drawn.cursor) { uint32_t ui = rt_r32(G_MEM, 0x7a065cu); if (ui && rt_r32(G_MEM, ui + 0x100) == drawn.cursor) rt_w8(G_MEM, drawn.cursor + 0x108, 1); drawn.cursor = 0; }   /* (whatever was loaded or left since) */
@@ -365,7 +365,7 @@ static void use_wheel(Ctx *c, uint32_t hero, const int *hit)
 static void face(Ctx *c, uint32_t hero, double now)
 {
     static double last; static int turning; double dt = now - last; last = now; uint32_t go = go_of(c, facing_at); V3 f;
-    if (!go || facing_at != target || !is_alive(c, go) || !view_on() || pad_state.x || pad_state.y || pad_state.turn || pad_state.look || !camera_forward(c, &f)) { facing_at = 0; turning = 0; return; }
+    if (!go || facing_at != target || !is_alive(c, go) || !view_on() || pad_state.pointer || pad_state.x || pad_state.y || pad_state.turn || pad_state.look || !camera_forward(c, &f)) { facing_at = 0; turning = 0; return; }
     Near e = {go}; place_near(c, &e, world(c, go_pos(c, hero)), f); if (e.dist < 0.3f || !(dt > 0) || dt > 0.1) return;
     float off = atan2f(e.right, e.ahead), by = fabsf(off); if (by > 0.4f && !turning) { turning = 1; LOG("comes round to it, %.0f degrees\n", off * 57.29578f); }
     if (turning && by < 0.1f) { turning = 0; LOG("is round\n"); }
@@ -414,8 +414,9 @@ static int buttons(Ctx *c, int state, uint32_t *m, int n)
         if (sel == 1) { char nm[48]; name_of(c, hero, nm, sizeof nm); say("%s", nm); if (front_job(c, MIND(hero)) == k.guard) ext_thiscall(c, FX("?RSStop@GoMind@@QAEXW4eActionOrigin@@@Z"), MIND(hero), 1, &en.human); }
     }
     if (sel == 1) companions(c, hero, m, n, now);
-    look_about(c, hero, now);
-    if (hit[4] || hit[5]) next_target(c, hero, hit[4] ? -1 : 1);
+    static uint32_t clicks; uint32_t click = pad_state.pointer ? held & (PAD_A | PAD_X) : 0; if (click & ~clicks) pad_ordered(); clicks = click;   /* the walk waits for what is clicked, too */
+    if (!pad_state.pointer) look_about(c, hero, now);
+    if ((hit[4] || hit[5]) && !pad_state.pointer) next_target(c, hero, hit[4] ? -1 : 1);
     if (hit[0] && (target || thing)) command(c, target ? target : thing, now);
     if (hit[2]) cast(c, hero, SPELL_1, now);
     if (hit[3]) cast(c, hero, SPELL_2, now);
@@ -440,6 +441,8 @@ static int buttons(Ctx *c, int state, uint32_t *m, int n)
 }
 int play_frame(Ctx *c, int state, uint32_t *m, int n)                 /* state as PadState.in_game; what it is after this */
 {
+    uint32_t app = rt_r32(G_MEM, 0x79cf74u); if (app) { pad_state.at_x = rt_rf32(G_MEM, app + 0x154); pad_state.at_y = rt_rf32(G_MEM, app + 0x158); }
+    if (logging()) { static int was; if (was != pad_state.pointer) { was = pad_state.pointer; LOG("pointer %s at %.2f %.2f\n", was ? "held" : "let go", pad_state.at_x, pad_state.at_y); } }
     state = buttons(c, state, m, n); show_target(c); return state;
 }
 /* the world was left, or is loaded again: nobody in it is there any more */

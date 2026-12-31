@@ -9,6 +9,7 @@
 //   B            melee or ranged weapon                   Escape                           Escape
 //   X, Y         first spell, second spell                X: right click                   X: right click
 //   LB, RB       previous, next target                    turn the camera
+//   LB held      the right stick moves the pointer, A and X click
 //   LT, RT       health potion, mana potion               zoom; scroll in windows with lists
 //   D-pad        left, right: previous, next character    the same
 //                up: the party's stance; held: orders
@@ -87,7 +88,8 @@ static void pad_press(int b, uint32_t bit, int state)
         {PAD_LS, "toggle_mini_map", 0x09}, {PAD_MENU, "game_pause", 0x20}, {PAD_VIEW, "inventory", 'I'}};
     const uint32_t played = PAD_A | PAD_B | PAD_X | PAD_Y | PAD_LB | PAD_RB | PAD_UP | PAD_RS;   // by play.c in the world
     int vk = 0;
-    if (state == 4 || (state == 1 && (bit & played))) { pad_state.press[b]++; return; }
+    int clicks = pad_state.pointer && (bit & (PAD_A | PAD_X));
+    if (state == 4 || (state == 1 && (bit & played) && !clicks)) { pad_state.press[b]++; return; }
     if (bit == PAD_A) { pad_down[b].what = DO_CLICK; pad_click(0, 1); return; }
     if (bit == PAD_X) { pad_down[b].what = DO_RCLICK; pad_click(1, 1); return; }
     if ((bit & (PAD_LT | PAD_RT)) && state != 1) return;
@@ -101,6 +103,18 @@ static void pad_release(int b)
     else if (pad_down[b].what) pad_click(pad_down[b].what == DO_RCLICK, 0);
     pad_down[b].what = DO_NOTHING;
 }
+// The stick's pointer in the world. In the outer 2% of the screen the game turns the camera for as long as the pointer is
+// there, so it stops short of that.
+#define PAD_EDGE 0.97f
+static float pad_px, pad_py; static double pad_moved;    // where it will be, -1..1, once the game has taken up what was sent
+static void pad_point(double dx, double dy)             // in game pixels, y down
+{
+    uint32_t mw, mh; dsr_mode_size(&mw, &mh); if (!mw || !mh) return;
+    double now = CACurrentMediaTime(); if (now - pad_moved > 0.1) { pad_px = pad_state.at_x; pad_py = pad_state.at_y; } pad_moved = now;
+    float x = fmaxf(-PAD_EDGE, fminf(PAD_EDGE, pad_px + (float)(dx * 2 / mw))), y = fmaxf(-PAD_EDGE, fminf(PAD_EDGE, pad_py - (float)(dy * 2 / mh)));
+    rel_motion((x - pad_px) * mw / 2, (pad_py - y) * mh / 2); pad_px = x; pad_py = y;
+}
+static void pad_middle(void) { uint32_t mw, mh; dsr_mode_size(&mw, &mh); pad_moved = 0; pad_point(-pad_state.at_x * mw / 2, pad_state.at_y * mh / 2); }
 static void pad_tick(GCExtendedGamepad *g, double dt)
 {
     float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0; uint32_t raw = 0; static uint32_t prev;
@@ -125,8 +139,15 @@ static void pad_tick(GCExtendedGamepad *g, double dt)
     const uint32_t both = PAD_VIEW | PAD_MENU; if ((raw & both) == both) together = 1;
     float len = sqrtf(lx * lx + ly * ly), rlen = sqrtf(rx * rx + ry * ry);
     if (raw || len > 0.22f || rlen > 0.22f) pad_state.hands = 1;         // (0 again when the mouse moves: main.m)
+    // LB in the world: a tap (on letting go) is the previous target, held or with the right stick it is for the pointer
+    static int lb;                                                       // 1: went down in the world, 2: is or was for the pointer; until it is let go
+    if ((raw & PAD_LB) && !(prev & PAD_LB) && state == 1) { lb = 1; since[4] = now; }
+    if (lb == 1 && state == 1 && (raw & PAD_LB) && (rlen > 0.22f || now - since[4] > 0.25)) { lb = 2; pad_middle(); }
+    if (lb == 1 && state != 1) lb = 2;
+    pad_state.pointer = lb == 2 && state == 1 && (raw & PAD_LB);
     for (int b = 0; b < 16; b++) {
         uint32_t bit = 1u << b; int was = (prev & bit) != 0, is = (raw & bit) != 0;
+        if (bit == PAD_LB && lb) { if (!is) { if (lb == 1) pad_press(b, bit, state); lb = 0; } continue; }
         if (is && !was) since[b] = now;
         if (bit & both) {                                               // on letting go, held down for a moment
             int menu = bit == PAD_MENU && state && since[b] && is && !together && now - since[b] > 0.5;   // held: the game's own menu
@@ -144,7 +165,9 @@ static void pad_tick(GCExtendedGamepad *g, double dt)
     float sx = rx, sy = ry; if (state != 1 && len > rlen) { sx = lx; sy = ly; }
     float px = pad_curve(sx), py = pad_curve(sy);
     pad_state.point_x = state == 4 ? sx : 0; pad_state.point_y = state == 4 ? sy : 0;
-    if (state != 1 && state != 4 && (px || py)) { uint32_t mw, mh; dsr_mode_size(&mw, &mh); double speed = (mh ? mh : 600) * 1.3 * dt; rel_motion(px * speed, -py * speed); }
+    if (((state != 1 && state != 4) || pad_state.pointer) && (px || py)) { uint32_t mw, mh; dsr_mode_size(&mw, &mh); double speed = (mh ? mh : 600) * 1.3 * dt; if (state) pad_point(px * speed, -py * speed); else rel_motion(px * speed, -py * speed); }
+    if (pad_state.pointer) { pad_state.turn = pad_state.look = pad_state.zoom = 0; return; }
+    if (state == 1 && pad_state.hands && now - pad_moved > 0.3 && (fabsf(pad_state.at_x) > PAD_EDGE + 0.005f || fabsf(pad_state.at_y) > PAD_EDGE + 0.005f)) pad_middle();   // the mouse left it at the edge
     if (state == 1) {                                                    // turning as two fingers on a trackpad do (360 points = the rotate key held for a second), zoom as the zoom keys (hooks.c)
         if (px) w32_camera_turn(px * 360.0 * dt);
         pad_state.turn = px;
@@ -154,7 +177,7 @@ static void pad_tick(GCExtendedGamepad *g, double dt)
     }
     pad_state.look = pad_state.zoom = pad_state.turn = 0;
     if (!state || state == 4) return;
-    int turn = ((raw & PAD_RB) != 0) - ((raw & PAD_LB) != 0);
+    int turn = ((raw & PAD_RB) != 0) - ((raw & PAD_LB) && !lb);
     if (turn) w32_camera_turn(turn * 360.0 * dt);
     static double zoom; float z = (rt > 0.1f ? rt : 0) - (lt > 0.1f ? lt : 0);   // the wheel's steps are for windows with lists
     int lists = state == 2 && pad_state.lists; pad_state.zoom = lists ? 0 : z; if (!lists) z = 0;

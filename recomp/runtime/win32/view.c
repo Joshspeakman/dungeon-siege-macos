@@ -36,7 +36,7 @@ static float pitch, eyes, step, out, turned;                         /* step: ho
 static Place foot;                                                   /* where the hero stood last frame */
 static double glide_at, last_t; static float from_far, drawn_far; static Place from[3];   /* a glide's start: camera, a point 1 m ahead of it, and the hero then */
 static Place drawn[2];                                               /* the camera of the last frame that was drawn, and a point 1 m ahead */
-static Place kept[2]; static uint32_t kept_cam, hidden;              /* the game's own place, to be put back; the hero (its goid) that isn't drawn */
+static Place kept[2]; static uint32_t kept_cam, hidden, clickable;              /* the game's own place, to be put back; the hero (its goid) that isn't drawn, nor in the pointer's way, and its flag for that */
 
 static V3 of(Ctx *c, const Place *p) { return world_of(c, p->node, p->x, p->y, p->z); }
 static uint32_t ref_node(void) { uint32_t eng = ENGINE(), p = eng ? rt_r32(G_MEM, eng + 0x38) : 0, n = p ? rt_r32(G_MEM, p) : 0; return n == NO_NODE() ? 0 : n; }
@@ -159,7 +159,7 @@ static void shoot(Ctx *c)
     drawn[0] = place(s.at, ref); drawn[1] = place(mad(s.at, s.dir, 1), ref); drawn_far = s.far;
     Place at[2] = {drawn[0], place(mad(s.at, s.dir, s.far), ref)}; set_camera(c, cam, at); grow(c); kept_cam = cam; was_on = 1;
     V3 near = sub(s.at, mad(h, (V3){0, 1, 0}, eyes)); uint32_t as = go_comp(hero, "?GetAspect@Go@@QAEPAVGoAspect@@XZ");
-    if (as && dot(near, near) < 0.5f * eyes * 0.5f * eyes && !(rt_r32(G_MEM, as + 0x30) & 0x10)) { rt_w32(G_MEM, as + 0x30, rt_r32(G_MEM, as + 0x30) | 0x10); hidden = rt_r32(G_MEM, hero + 0x4c); }
+    if (as && dot(near, near) < 0.5f * eyes * 0.5f * eyes && !(rt_r32(G_MEM, as + 0x30) & 0x10)) { uint32_t is = rt_r32(G_MEM, as + 0x30); clickable = is & 0x200; rt_w32(G_MEM, as + 0x30, (is | 0x10) & ~0x200u); hidden = rt_r32(G_MEM, hero + 0x4c); }
     if (logging()) {
         static double said; static int n; static float most; n++; { V3 a = game.dir; a.y = 0; a = unit(a); float o = fabsf(atan2f(f.x * a.z - f.z * a.x, dot2(f, a))) * 57.29578f; if (o > most) most = o; }
         if (now - said > 1) {
@@ -184,7 +184,7 @@ void view_drawn(Ctx *c)
     shot_by = 0;
     uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top;
     play_drawn(c);
-    if (hidden) { uint32_t go = ext_thiscall(c, FX("?GetGo@Goid_@@ABEPAVGo@@XZ"), hidden, 0, 0), as = go ? rt_r32(G_MEM, go + 4) : 0; if (as) rt_w32(G_MEM, as + 0x30, rt_r32(G_MEM, as + 0x30) & ~0x10u); hidden = 0; }
+    if (hidden) { uint32_t go = ext_thiscall(c, FX("?GetGo@Goid_@@ABEPAVGo@@XZ"), hidden, 0, 0), as = go ? rt_r32(G_MEM, go + 4) : 0; if (as) rt_w32(G_MEM, as + 0x30, (rt_r32(G_MEM, as + 0x30) & ~0x10u) | clickable); hidden = 0; }
     if (kept_cam) {
         shrink(); uint32_t eng = ENGINE();
         if (eng && rt_r32(G_MEM, eng + 0x3c) == kept_cam) set_camera(c, kept_cam, kept);

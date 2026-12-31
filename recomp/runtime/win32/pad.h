@@ -13,6 +13,8 @@ typedef struct {
     float zoom;             /* host: the right stick up and down in the game's own view, -1 (out) .. 1 (in); hooks.c camera_zoom */
     float look;             /* host: the same in the other two views: -1 (down) .. 1 (up); view.c */
     float turn;             /* host: the right stick to the side in the world: the player turns the camera (it goes through w32_camera_turn) */
+    int pointer;            /* host: LB is held in the world: the right stick moves the pointer, A and X click */
+    float at_x, at_y;       /* game: where the pointer is, -1..1, y up */
     float point_x, point_y; /* host: either stick while the orders are open */
     uint32_t press[16];     /* host: how often each button (bit k of PAD_*) has gone down in the world or with the orders open */
     uint32_t held;          /* host: the buttons that are down */
