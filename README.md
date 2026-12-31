@@ -22,7 +22,7 @@ is the exact build it supports. There are two ways to install:
 expansion all play; see [Known issues](#known-issues).
 [Beta 3](https://github.com/Joshspeakman/dungeon-siege-macos/releases/tag/beta-3) is the first drag-and-drop download:
 a ready-made app with a setup window in the game's look that builds the game from the folder you drop on it, and
-updates itself from the releases page. It also adds native EAX environmental audio (the launch window's Audio row)
+updates itself from the releases page. It also adds native EAX environmental audio (the launch window's Environmental Audio row)
 and runtime fixes. Every release is on the [releases page](https://github.com/Joshspeakman/dungeon-siege-macos/releases).
 
 From source:
@@ -224,7 +224,8 @@ menu art. Choose and press **Play** (or Return); every choice is remembered.
 - **Graphics:** the game's own Options > Video settings (Texture Filtering, Object Detail, Shadows) plus Shadow Detail
   and Shadow Edges for sharper, softer character shadows. They're written into the game's settings when you press
   Play, so the in-game Video page needn't be used.
-- **Audio:** Environmental Audio → Standard or EAX. EAX uses the game's environmental settings for native Core Audio reverb and positional effects.
+- **Options:** Environmental Audio → Standard or EAX. EAX uses the game's environmental settings for native Core Audio reverb and positional effects.
+  Controller → On or Off ([docs/CONTROLLER.md](docs/CONTROLLER.md)).
 - **Mods:** a tick list per game, and an *Open Mods Folder* button ([docs/MODS.md](docs/MODS.md)).
   Before playing, the launcher checks your saves: if one was made with a mod that is now off or no longer installed
   (loading it without the mod can crash the game), it says which, and offers to turn them back on.
@@ -236,8 +237,9 @@ The first time you host or look for a multiplayer game, macOS asks whether Dunge
 network, and the firewall (if it is on) whether it may accept incoming connections. Allow both.
 
 In the game the mouse or trackpad controls the cursor, a two-finger click is a right click, sliding two
-fingers forward or back zooms, and sliding them left or right turns the camera. The game's keyboard shortcuts work as on Windows; **Cmd+Tab** switches away and **Cmd+Q** quits. Controllers are
-not supported.
+fingers forward or back zooms, and sliding them left or right turns the camera. The game's keyboard shortcuts work as on Windows; **Cmd+Tab** switches away and **Cmd+Q** quits.
+A controller works too: the left stick walks, the right stick moves the pointer, and the buttons are listed in
+[docs/CONTROLLER.md](docs/CONTROLLER.md).
 
 EAX is implemented in software on the Mac: the original Miles provider feeds DirectSound3D and EAX 1.0/2.0 properties into the native mixer. Room decay, early reflections, high-frequency damping, source positioning, distance, cones, Doppler, obstruction and occlusion are processed before Core Audio output. The game controls which sounds enter the room effect, so dry areas and sounds remain dry. This reproduces the environmental behavior, not the exact sound of a particular Creative card. The setting is shared with the game's `eax_enabled` preference.
 
@@ -343,7 +345,7 @@ builds play together ([docs/MULTIPLAYER.md](docs/MULTIPLAYER.md#windows-and-linu
 - **Around the Notch** uses a borderless window rather than macOS full screen.
 - **The front-end menus** are 800×600 by the game's design and are shown with bars at the sides; the game world uses
   the chosen resolution.
-- **Not supported:** controllers, the disc releases, and `DSLOA.exe` itself.
+- **Not supported:** the disc releases, and `DSLOA.exe` itself.
 
 Open issues: [github.com/Joshspeakman/dungeon-siege-macos/issues](https://github.com/Joshspeakman/dungeon-siege-macos/issues).
 

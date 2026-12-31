@@ -143,6 +143,7 @@ static double vcur_x, vcur_y;          // virtual cursor in game (display mode) 
 static void post(uint32_t msg, uint32_t wp, uint32_t lp);
 static void rel_motion(double gx, double gy);   /* relative motion in game pixels, the real-input path */
 static uint32_t pos_lp(void);
+static void script_pad(const char *kind, int x, int y, uint32_t age);   /* controller.h's scripted controller */
 static void parse_script(void)
 {
     const char *e = getenv("DS_SCRIPT"); if (!e) return;
@@ -226,6 +227,7 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
             if (fno == a->frame) { w32_keys[a->x & 0xff] = 0x80; post(0x100, (uint32_t)a->x, 1); }
             if (fno == a->frame + (uint32_t)a->y) { w32_keys[a->x & 0xff] = 0; post(0x101, (uint32_t)a->x, 0xc0000001u); }
         } else if (!strcmp(a->kind, "shot") && fno == a->frame) shot = a->path;
+        else if (!strcmp(a->kind, "stick") || !strcmp(a->kind, "rstick") || !strcmp(a->kind, "pad")) { if (fno >= a->frame) script_pad(a->kind, a->x, a->y, fno - a->frame); }
         else if (!strcmp(a->kind, "lag") && fno == a->frame) { void dp8_set_lag(int, int); dp8_set_lag(a->x, a->y); fprintf(stderr, "DungeonSiegeNative: lag %d ms, jitter %d ms\n", a->x, a->y); }
         else if (!strcmp(a->kind, "peek") && fno == a->frame) {
             extern uint8_t *G_MEM; char *e = a->path; uint32_t at = (uint32_t)strtoul(e, &e, 16), v = 0;
@@ -385,6 +387,19 @@ static void rel_motion(double gx, double gy)
         key_event(e.keyCode, (e.modifierFlags & mods[k].flag) != 0, 0);
 }
 @end
+
+#include "controller.h"
+/* stick:x,y and rstick:x,y in percent, held until the next one; pad:buttons,frames */
+static void script_pad(const char *kind, int x, int y, uint32_t age)
+{
+    if (!strcmp(kind, "pad")) {
+        if (!age) { pad_test(); test_pad |= (uint32_t)x; }
+        if (age == (uint32_t)(y > 0 ? y : 6)) test_pad &= ~(uint32_t)x;
+    } else if (!age) {
+        pad_test();
+        if (*kind == 'r') { test_rx = x / 100.0f; test_ry = y / 100.0f; } else { test_lx = x / 100.0f; test_ly = y / 100.0f; }
+    }
+}
 
 // ---------------------------------------------------------------- window + capture
 static void capture(int on)
@@ -725,6 +740,7 @@ static void quick_exit_watch(void)
             GCExtendedGamepad *g = c.extendedGamepad;
             if (g && g.buttonMenu.pressed && g.buttonOptions.pressed) held = 1;
         }
+        if ((test_pad & (PAD_VIEW | PAD_MENU)) == (PAD_VIEW | PAD_MENU)) held = 1;                  /* a scripted controller */
         if (!held) { since = 0; return; }
         if (!since) since = CACurrentMediaTime();
         else if (CACurrentMediaTime() - since >= 1.5) { fprintf(stderr, "host: quick exit (View + Menu held)\n"); [NSApp terminate:nil]; }
@@ -814,7 +830,7 @@ int main(int argc, char **argv)
         test_mode = getenv("DS_TEST") && atoi(getenv("DS_TEST"));
         if (test_mode) parse_script();
 
-        [NSApplication sharedApplication]; [NSApp setActivationPolicy:test_mode ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular]; quick_exit_watch();
+        [NSApplication sharedApplication]; [NSApp setActivationPolicy:test_mode ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular]; quick_exit_watch(); controller_start(drive_c);
         AppDelegate *del = [AppDelegate new]; NSApp.delegate = del;
         NSMenu *bar = [NSMenu new], *appm = [NSMenu new]; NSMenuItem *it = [NSMenuItem new]; it.submenu = appm; [bar addItem:it];
         [appm addItemWithTitle:@"Quit Dungeon Siege" action:@selector(terminate:) keyEquivalent:@"q"]; NSApp.mainMenu = bar;

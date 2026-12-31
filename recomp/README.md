@@ -175,7 +175,7 @@ last bits; arithmetic, square roots, rounding and conversions follow the 53-bit 
 - **SEH:** access violations and RaiseException are dispatched through the game's handlers; "continue execution",
   "continue search" and "execute the __except block" work for `_except_handler3` frames. C++ `catch` continuations
   (`__CxxFrameHandler`) are not handled yet; the game throws C++ exceptions only in error paths.
-- **Not supported:** controllers. DirectPlay sends everything reliably (the game asks for guaranteed delivery anyway),
+- **DirectPlay** sends everything reliably (the game asks for guaranteed delivery anyway),
   and only client/server sessions exist (the game uses no peer-to-peer).
 - **x87 tag word** is not modelled: a stack overflow/underflow gives a stale register instead of the NaN real hardware
   produces (the game's code is not expected to do this).

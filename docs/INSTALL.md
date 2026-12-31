@@ -182,6 +182,7 @@ up in the launcher next time.
 | **Graphics: Shadows** | Which characters cast shadows: Off, Simple (round shadows), Party Complex (true shadows for your party; as shipped) or All Complex. |
 | **Graphics: Shadow Detail** | The size of each character's shadow silhouette: Original (64 pixels, as shipped), 128, 256 (default), 512, 1024. Larger shadows are sharper, especially at high resolutions, and use a little more GPU memory and time. |
 | **Graphics: Shadow Edges** | Original (hard edges, as shipped), Soft (default) or Softer: a light filter that smooths the edges of character shadows. |
+| **Options: Controller** | On (default) or Off: a game controller plays the game ([CONTROLLER.md](CONTROLLER.md)). |
 
 [Game Mode](https://support.apple.com/en-us/105118) requires macOS 14 or later and macOS full screen.
 **Hide the Notch** uses macOS full screen; **Around the Notch** uses a borderless window without Game Mode.
@@ -194,7 +195,7 @@ The banner at the top is Dungeon Siege's key art, downloaded by the installer fr
 its title plaque instead.
 
 In the game: the mouse or trackpad controls the game's cursor; two-finger click is right click; sliding two
-fingers forward or back zooms, and left or right turns the camera (the game's Camera Sensitivity and invert options apply). All keyboard shortcuts work as on Windows. **Cmd+Tab** switches away, **Cmd+Q** quits.
+fingers forward or back zooms, and left or right turns the camera (the game's Camera Sensitivity and invert options apply). All keyboard shortcuts work as on Windows. **Cmd+Tab** switches away, **Cmd+Q** quits. Game controllers: [CONTROLLER.md](CONTROLLER.md).
 
 With the SeeFar mod installed: at Original view distance the mod works as before; at any farther setting the game
 uses the built-in view distance instead (the mod's file is set aside for that session, not deleted).
@@ -224,7 +225,6 @@ launch window: [LEGENDS-OF-ARANNA.md](LEGENDS-OF-ARANNA.md).
 ## Not supported
 
 - Base-game versions other than the supported GOG and Steam 1.11.1 executables.
-- Controllers (mouse, trackpad and keyboard only).
 - `DSLOA.exe` itself: the expansion's data runs on the GOG engine instead.
 
 ## For developers
