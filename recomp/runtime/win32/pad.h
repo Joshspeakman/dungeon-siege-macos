@@ -6,18 +6,29 @@
 #include <stdint.h>
 enum { PAD_A = 1, PAD_B = 2, PAD_X = 4, PAD_Y = 8, PAD_LB = 0x10, PAD_RB = 0x20, PAD_UP = 0x40, PAD_DOWN = 0x80, PAD_LEFT = 0x100,
        PAD_RIGHT = 0x200, PAD_MENU = 0x400, PAD_VIEW = 0x800, PAD_LS = 0x1000, PAD_RS = 0x2000, PAD_LT = 0x4000, PAD_RT = 0x8000 };
+enum { PLAYERS = 4 };       /* at one screen, each with a controller and a character of the party; the first has the camera, the windows and the game's own selection */
+typedef struct {
+    int joined;             /* host: this controller plays (the first one always does) */
+    float x, y;             /* host: the walking stick, -1..1, y up; 0 while it moves the pointer */
+    uint32_t press[16];     /* host: how often each button (bit k of PAD_*) has gone down in the world or with the orders open */
+    uint32_t held;          /* host: the buttons that are down */
+} PadPlayer;
 typedef struct {
     int connected;          /* host: a controller is there; 0 = nothing on the game's side runs */
     int hands;              /* host: it was used last, not the mouse: no pointer in the world, and the target is marked */
-    float x, y;             /* host: the walking stick, -1..1, y up; 0 while it moves the pointer */
+    PadPlayer p[PLAYERS];
+    int players;            /* host: how many of them play */
+    int promote;            /* host: the first one's controller is gone, and this player's (1..) is the first one's now; the game clears it */
+    uint32_t refused;       /* game: bit k: there is no character for player k; the host clears it, and the player with it */
+    int alone;              /* game: there is one character only */
+    int hello;              /* host: one more for every controller that is there and could join */
+    uint32_t want_inventory;/* game: one more each time the host is to press the inventory key */
     float zoom;             /* host: the right stick up and down in the game's own view, -1 (out) .. 1 (in); hooks.c camera_zoom */
     float look;             /* host: the same in the other two views: -1 (down) .. 1 (up); view.c */
     float turn;             /* host: the right stick to the side in the world: the player turns the camera (it goes through w32_camera_turn) */
     int pointer;            /* host: LB is held in the world: the right stick moves the pointer, A and X click */
     float at_x, at_y;       /* game: where the pointer is, -1..1, y up */
     float point_x, point_y; /* host: either stick while the orders are open */
-    uint32_t press[16];     /* host: how often each button (bit k of PAD_*) has gone down in the world or with the orders open */
-    uint32_t held;          /* host: the buttons that are down */
     int in_game;            /* game: 0 outside the world, 1 walking about, 2 a game window (inventory, shop, options...) is open, 3 paused, 4 the orders are open */
     int lists;              /* game: the open window may hold a list (journal, load and save, options): the triggers scroll it */
     int view;               /* game: the camera, 0 the game's own, 1 over the shoulder, 2 the hero's eyes */
@@ -30,9 +41,12 @@ typedef struct {
     uint32_t seq;           /* one more after every change of what follows */
     char say[96];           /* a short message, shown until say_until (CLOCK_MONOTONIC seconds) */
     double say_until;
-    char target[64];        /* whom or what the hero is about to go for, "": nobody */
-    int foe;                /* it is an enemy; */
-    float life;             /* how much life it has left, 0..1 */
+    struct {
+        char target[64];    /* whom or what the hero is about to go for, "": nobody */
+        int foe;            /* it is an enemy; */
+        float life;         /* how much life it has left, 0..1 */
+    } p[PLAYERS];
+    int players;            /* bit k: player k has a character */
     int orders;             /* the orders are open */
     int at;                 /* the one the stick points at, -1: none */
     uint32_t set;           /* the ones that are in force (bit k) */

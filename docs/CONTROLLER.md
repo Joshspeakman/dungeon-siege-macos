@@ -10,7 +10,7 @@ names below are the Xbox ones.
 |---|---|
 | Left stick | Walks the hero, relative to the camera |
 | Right stick | Turns the camera; up and down zooms, or looks up and down in the two closer views |
-| A | Attacks the marked enemy. With no enemy near: talks to, opens, uses, breaks or picks up what is ahead. Held, it goes on to the next enemy |
+| A | Attacks the marked enemy. With no enemy near: talks to, opens, uses, breaks or picks up what is ahead. Held near enemies: aiming (below) |
 | X, Y | Cast the spell in the first, second spell slot. Held, it casts again |
 | B | Swaps the melee and the ranged weapon |
 | LT, RT | Drink Health Potion, Drink Mana Potion |
@@ -31,6 +31,14 @@ until it is dead or far away.
 
 With LB held the pointer starts in the middle of the screen, and the marks are the ones under the pointer. Letting go
 gives the right stick back to the camera.
+
+### Aiming
+
+Holding A marks every enemy in range with a red ring, and the hero stands still. The chosen enemy's ring is white. A push
+of the left stick moves the choice to the next enemy that way on the screen, and LB and RB move it too. Letting go of A
+attacks the chosen enemy. X or Y casts at it. B cancels. The game goes on meanwhile.
+
+A tap of A attacks when the button is let go. Talking, opening and picking up happen when it is pressed.
 
 A spell for enemies goes to the target. A healing or helping spell goes to the party member with the least health.
 
@@ -67,6 +75,30 @@ The orders wheel (D-pad up held) has all ten orders: three for movement, three f
 (closest, farthest, weakest, strongest). The game is paused while it is open, except in multiplayer. Point a stick at an
 order and press A. D-pad left and right choose between everybody and one companion. B closes it.
 
+## More players at one screen
+
+Up to four players, each with a controller, play in the same picture. Each one has a character of the party, so there are
+as many places as the party has characters. It works in a single-player game and needs no setting.
+
+- **Join:** press A or Menu on another controller while the game is being played. It takes the next character nobody plays.
+- **Leave:** hold Menu on that controller for a second, or switch it off. The character is a companion again. When the
+  first player's controller is switched off, the next player goes on in their place.
+- **Change character:** D-pad left and right, among the characters nobody plays.
+
+Every player has the buttons above for their own character: walking, targets, aiming, spells, weapons, talking and picking
+up. The first player's character has the green ring. The second player's ring is blue, the third's orange and the fourth's
+purple, and the rings of their targets have the same color. The names of the targets are side by side at the top.
+
+- LT and RT are for the player's own character. The first player's are also for the companions nobody plays.
+- Companions nobody plays are shared out: each guards one of the players.
+- View opens the player's own inventory. While a window or menu is open, all the controllers move the one pointer.
+- The camera is the game's view for everybody. It moves back as the players spread out, looks down more steeply where rock
+  is in the way, and stops a player who would leave the picture. Any right stick turns it, and the first player's goes
+  first. The closer views come back when one player is left.
+- LB held for the pointer, the zoom, and right stick pressed belong to the first player.
+
+A save made while several play is an ordinary save. After loading, the controllers that had joined still play.
+
 ## The views
 
 Over the shoulder the camera stays behind the hero, and comes closer where a wall is in the way. In first person the hero
@@ -95,8 +127,11 @@ another order while walking, the walk waits until that is done or the stick is t
 - `recomp/runtime/win32/play.c` has the target, the attacks and spells, the companions and their orders. It gives the
   orders a click gives (`UICommands`), the game's cast command, `GoMind::RSGuard` for the companions and
   `RSSetMovementOrders`, `RSSetCombatOrders` and `RSSetFocusOrders` for the stances. While a frame is drawn the target
-  is on the game's list of what is under the pointer, so that the game draws its own marks.
-- `recomp/runtime/win32/view.c` has the two views. Right before a frame is drawn the game's camera is put in our
+  is on the game's list of what is under the pointer, so that the game draws its own marks. The rings of the other
+  players and of aiming are drawn by the same function of the game, called again with other colors and another list. An
+  order for a player whose character isn't selected goes through the same functions with the game's list of selected
+  characters swapped for the length of the call.
+- `recomp/runtime/win32/view.c` has the two views and the shared one. Right before a frame is drawn the game's camera is put in our
   place, and it is put back as soon as the frame is drawn, before the game does anything else.
 - `recomp/host/pad_hud.h` draws the name, the messages and the orders wheel over the game.
 - `recomp/runtime/win32/pad.c` does the walking, once a frame at `WorldTime::Update`. The game only knows "move to a
@@ -118,6 +153,8 @@ another order while walking, the walk waits until that is done or the stick is t
 - With no controller connected, or with the setting off (`DS_CONTROLLER=0`), the controller and walking code doesn't run.
 
 Test mode (`DS_TEST=1`) has script commands that stand in for a controller: `stick:x,y` and `rstick:x,y` (percent, y up,
-held until the next one) and `pad:buttons,frames` (`PAD_*` bits of `recomp/runtime/win32/pad.h`). `DS_PADLOG=1` logs
+held until the next one) and `pad:buttons,frames` (`PAD_*` bits of `recomp/runtime/win32/pad.h`). With `b`, `c` or `d`
+after the word (`stickb:`) they are a second, third and fourth controller, and `unplug:2` takes the second away. Real
+controllers are ignored in test mode. `DS_PADLOG=1` logs
 every order, the game window that is open, and where the first party member is; `DS_PADLOG=2` also logs every frame of its
 walk.

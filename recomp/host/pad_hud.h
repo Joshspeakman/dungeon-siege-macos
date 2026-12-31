@@ -3,7 +3,7 @@
 // filled from pad_hud (runtime/win32/play.c). Without a controller none of it is ever made.
 #import <QuartzCore/QuartzCore.h>
 
-static CALayer *hud_root, *hud_box, *hud_bar, *hud_life; static CATextLayer *hud_name, *hud_say;
+static CALayer *hud_root, *hud_box[PLAYERS], *hud_bar[PLAYERS], *hud_life[PLAYERS]; static CATextLayer *hud_name[PLAYERS], *hud_say;
 static CALayer *hud_wheel; static CAShapeLayer *hud_wedge[ORDERS]; static CATextLayer *hud_word[ORDERS], *hud_group[3], *hud_who, *hud_help;
 
 static CGColorRef hud_rgb(double r, double g, double b, double a) { return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a].CGColor; }
@@ -21,10 +21,13 @@ static void hud_put(CATextLayer *t, NSString *s, double size, double x, double y
 static void hud_build(NSView *v)
 {
     hud_root = [CALayer layer]; hud_root.zPosition = 100; [v.layer addSublayer:hud_root];
-    hud_box = [CALayer layer]; hud_box.backgroundColor = hud_rgb(0.07, 0.06, 0.05, 0.62); hud_box.cornerRadius = 5; hud_box.borderWidth = 1; hud_box.borderColor = hud_rgb(0.62, 0.47, 0.25, 0.8); [hud_root addSublayer:hud_box];
-    hud_name = hud_text(hud_box, 1, hud_rgb(0.96, 0.90, 0.76, 1));
-    hud_bar = [CALayer layer]; hud_bar.backgroundColor = hud_rgb(0.18, 0.03, 0.03, 1); [hud_box addSublayer:hud_bar];
-    hud_life = [CALayer layer]; hud_life.backgroundColor = hud_rgb(0.80, 0.10, 0.08, 1); [hud_bar addSublayer:hud_life];
+    for (int k = 0; k < PLAYERS; k++) {
+        CALayer *b = hud_box[k] = [CALayer layer]; b.backgroundColor = hud_rgb(0.07, 0.06, 0.05, 0.62); b.cornerRadius = 5; b.borderWidth = k ? 2 : 1; [hud_root addSublayer:b];
+        b.borderColor = k == 1 ? hud_rgb(0.24, 0.61, 1, 1) : k == 2 ? hud_rgb(1, 0.63, 0.12, 1) : k == 3 ? hud_rgb(0.75, 0.38, 1, 1) : hud_rgb(0.62, 0.47, 0.25, 0.8);   // as the ring under their character (play.c)
+        hud_name[k] = hud_text(b, 1, hud_rgb(0.96, 0.90, 0.76, 1));
+        hud_bar[k] = [CALayer layer]; hud_bar[k].backgroundColor = hud_rgb(0.18, 0.03, 0.03, 1); [b addSublayer:hud_bar[k]];
+        hud_life[k] = [CALayer layer]; hud_life[k].backgroundColor = hud_rgb(0.80, 0.10, 0.08, 1); [hud_bar[k] addSublayer:hud_life[k]];
+    }
     hud_say = hud_text(hud_root, 1, hud_rgb(1, 0.9, 0.62, 1));
     hud_wheel = [CALayer layer]; [hud_root addSublayer:hud_wheel];
     for (int i = 0; i < ORDERS; i++) { hud_wedge[i] = [CAShapeLayer layer]; hud_wedge[i].lineWidth = 2; [hud_wheel addSublayer:hud_wedge[i]]; }
@@ -55,22 +58,27 @@ static void hud_update(NSView *v)
 {
     static uint32_t seq = ~0u; static CGSize size; if (!v.layer) return;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); double now = ts.tv_sec + ts.tv_nsec / 1e9;
-    PadHud h; memcpy(&h, (const void *)&pad_hud, sizeof h); h.say[sizeof h.say - 1] = h.target[sizeof h.target - 1] = h.who[sizeof h.who - 1] = 0;
-    int live = pad_state.connected && now - pad_state.seen < 0.5, name = live && h.target[0] && pad_state.in_game == 1; double left = live ? h.say_until - now : 0;
+    PadHud h; memcpy(&h, (const void *)&pad_hud, sizeof h); h.say[sizeof h.say - 1] = h.who[sizeof h.who - 1] = 0;
+    int live = pad_state.connected && now - pad_state.seen < 0.5, name = 0, there = 0;
+    for (int k = 0; k < PLAYERS; k++) { h.p[k].target[sizeof h.p[k].target - 1] = 0; if (live && h.p[k].target[0] && pad_state.in_game == 1) name |= 1 << k; there += h.players >> k & 1; }
+    double left = live ? h.say_until - now : 0;
     if (!hud_root) { if (!live || (!name && left <= 0 && !h.orders)) return; hud_build(v); }
     CGSize sz = v.bounds.size; int changed = seq != h.seq || !CGSizeEqualToSize(size, sz); seq = h.seq; size = sz;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     hud_root.hidden = !name && left <= 0 && !(live && h.orders);
     if (!hud_root.hidden) {
         hud_root.frame = hud_wheel.frame = v.bounds; double em = fmax(14, sz.height * 0.021);
-        hud_box.hidden = !name; hud_wheel.hidden = !(live && h.orders);
-        if (changed && name) {
-            NSString *s = @(h.target); NSFont *f = [NSFont fontWithName:@"Palatino-Bold" size:em] ?: [NSFont boldSystemFontOfSize:em];
-            double w = fmax([s sizeWithAttributes:@{NSFontAttributeName: f}].width + em * 1.8, h.foe ? em * 11 : 0), t = em * (h.foe ? 2.1 : 1.6);
-            hud_box.frame = CGRectMake((sz.width - w) / 2, sz.height * 0.955 - t, w, t); hud_put(hud_name, s, em, w / 2, t - em * 0.78, w, 1);
-            hud_bar.hidden = !h.foe; hud_bar.frame = CGRectMake(em * 0.6, em * 0.32, w - em * 1.2, em * 0.32);
+        hud_wheel.hidden = !(live && h.orders); double pitch = there > 2 ? 0.19 : 0.24, left_edge = 0.5 - pitch * (there - 1) / 2; int nth = 0;   // side by side, in the order of the players
+        for (int k = 0; k < PLAYERS; k++) {
+            int on = name >> k & 1, foe = h.p[k].foe; double cx = (left_edge + pitch * nth) * sz.width; nth += h.players >> k & 1; hud_box[k].hidden = !on; if (!on) continue;
+            if (changed) {
+                NSString *s = @(h.p[k].target); NSFont *f = [NSFont fontWithName:@"Palatino-Bold" size:em] ?: [NSFont boldSystemFontOfSize:em];
+                double w = fmax([s sizeWithAttributes:@{NSFontAttributeName: f}].width + em * 1.8, foe ? em * 11 : 0), t = em * (foe ? 2.1 : 1.6);
+                hud_box[k].frame = CGRectMake((there > 1 ? cx : sz.width / 2) - w / 2, sz.height * 0.955 - t, w, t); hud_put(hud_name[k], s, em, w / 2, t - em * 0.78, w, 1);
+                hud_bar[k].hidden = !foe; hud_bar[k].frame = CGRectMake(em * 0.6, em * 0.32, w - em * 1.2, em * 0.32);
+            }
+            if (foe) hud_life[k].frame = CGRectMake(0, 0, hud_bar[k].bounds.size.width * fmax(0, fmin(1, h.p[k].life)), hud_bar[k].bounds.size.height);
         }
-        if (name && h.foe) hud_life.frame = CGRectMake(0, 0, hud_bar.bounds.size.width * fmax(0, fmin(1, h.life)), hud_bar.bounds.size.height);
         if (changed) hud_put(hud_say, @(h.say), em * 1.25, sz.width / 2, sz.height * 0.74, sz.width, 1);
         hud_say.opacity = left <= 0 || h.orders ? 0 : left < 0.4 ? left / 0.4 : 1;
         if (changed && h.orders) hud_orders(&h, sz);

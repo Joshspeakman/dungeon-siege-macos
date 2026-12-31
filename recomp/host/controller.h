@@ -5,7 +5,7 @@
 //                in the world                            with a game window open, paused   front end and menus
 //   left stick   walk                                     pointer                          pointer
 //   right stick  the camera: turn, and zoom or look       pointer                          pointer
-//   A            attack, talk, open, pick up              left click                       left click
+//   A            attack, talk, open, pick up; held: aim   left click                       left click
 //   B            melee or ranged weapon                   Escape                           Escape
 //   X, Y         first spell, second spell                X: right click                   X: right click
 //   LB, RB       previous, next target                    turn the camera
@@ -23,11 +23,16 @@
 // quick_exit_watch). The game's commands are sent as the keys the player has bound to them (Keys/current.gas, else the
 // defaults of config/input_bindings.gas); a command bound to nothing, or only with Ctrl, Alt or Shift, does nothing.
 //
-// The controller is read 250 times a second on the main thread, where the keyboard and mouse come in too, and only
+// More players: another controller joins in the world with A or Menu and gets a character of the party that nobody plays.
+// Its Menu, held, leaves again, and so does switching it off. In the world it has the buttons above for its own character;
+// the camera is everybody's (the first player's stick goes first), and in windows and menus all the controllers move the one pointer.
+//
+// The controllers are read 250 times a second on the main thread, where the keyboard and mouse come in too, and only
 // while one is connected. DS_CONTROLLER=0 (the launch window's Controller row) turns all of it off. Test mode: the
-// script commands "stick:x,y", "rstick:x,y" (percent, y up) and "pad:buttons,frames" (PAD_* bits) stand in for one.
+// script commands "stick:x,y", "rstick:x,y" (percent, y up) and "pad:buttons,frames" (PAD_* bits) stand in for one;
+// with a b, c or d after the word (stickb:...) for a second, third and fourth, and "unplug:2" takes the second away.
 
-static float test_lx, test_ly, test_rx, test_ry; static uint32_t test_pad; static int test_pad_used;   // written by script_tick
+static struct { float lx, ly, rx, ry; uint32_t pad; int there; } test_in[PLAYERS]; static int test_pad_used;   // written by script_tick
 static char pad_keys[1300];                            // the player's key bindings
 static dispatch_source_t pad_timer;
 
@@ -88,8 +93,9 @@ static void pad_press(int b, uint32_t bit, int state)
         {PAD_LS, "toggle_mini_map", 0x09}, {PAD_MENU, "game_pause", 0x20}, {PAD_VIEW, "inventory", 'I'}};
     const uint32_t played = PAD_A | PAD_B | PAD_X | PAD_Y | PAD_LB | PAD_RB | PAD_UP | PAD_RS;   // by play.c in the world
     int vk = 0;
+    const uint32_t own = pad_state.players > 1 ? PAD_LT | PAD_RT | PAD_LEFT | PAD_RIGHT | PAD_DOWN : 0;   // with others at the screen each does these for their own character
     int clicks = pad_state.pointer && (bit & (PAD_A | PAD_X));
-    if (state == 4 || (state == 1 && (bit & played) && !clicks)) { pad_state.press[b]++; return; }
+    if (state == 4 || (state == 1 && (bit & (played | own)) && !clicks)) { pad_state.p[0].press[b]++; return; }
     if (bit == PAD_A) { pad_down[b].what = DO_CLICK; pad_click(0, 1); return; }
     if (bit == PAD_X) { pad_down[b].what = DO_RCLICK; pad_click(1, 1); return; }
     if ((bit & (PAD_LT | PAD_RT)) && state != 1) return;
@@ -115,24 +121,125 @@ static void pad_point(double dx, double dy)             // in game pixels, y dow
     rel_motion((x - pad_px) * mw / 2, (pad_py - y) * mh / 2); pad_px = x; pad_py = y;
 }
 static void pad_middle(void) { uint32_t mw, mh; dsr_mode_size(&mw, &mh); pad_moved = 0; pad_point(-pad_state.at_x * mw / 2, pad_state.at_y * mh / 2); }
-static void pad_tick(GCExtendedGamepad *g, double dt)
+// ---------------------------------------------------------------- whose controller is which
+typedef struct { GCController *gc; int test; } PadSource;   // a real one, or the test-th scripted one (1..)
+typedef struct { float lx, ly, rx, ry; uint32_t raw; } PadIn;
+static PadSource slots[PLAYERS];                         // each player's; [0]: the first player's
+static struct { PadSource s; uint32_t prev; } spare[8];  // the ones nobody plays with
+static uint32_t slot_prev[PLAYERS], slot_mask[PLAYERS];  // mask: buttons that were down when a window opened or closed: they count again once they are let go
+static double slot_menu[PLAYERS]; static int nspare;
+static struct { int vk; double at; } taps[4];            // keys pressed for a moment
+
+static int pad_same(PadSource a, PadSource b) { return a.gc == b.gc && a.test == b.test; }
+static int pad_there(PadSource a) { return a.gc || a.test; }
+static int pad_sources(PadSource *out, int max)
 {
-    float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0; uint32_t raw = 0; static uint32_t prev;
+    int n = 0; for (int i = 0; i < PLAYERS && n < max; i++) if (test_in[i].there) out[n++] = (PadSource){nil, i + 1};
+    if (test_pad_used || getenv("DS_TEST")) return n;                       // a test is not for the controllers that happen to be on
+    for (GCController *g in GCController.controllers) if (g.extendedGamepad && n < max) out[n++] = (PadSource){g, 0};
+    return n;
+}
+static PadIn pad_read(PadSource s, uint32_t prev)
+{
+    PadIn in = {0}; float lt = 0, rt = 0; GCExtendedGamepad *g = s.gc.extendedGamepad;
     if (g && NSApp.active) {
-        lx = g.leftThumbstick.xAxis.value; ly = g.leftThumbstick.yAxis.value; rx = g.rightThumbstick.xAxis.value; ry = g.rightThumbstick.yAxis.value;
+        in.lx = g.leftThumbstick.xAxis.value; in.ly = g.leftThumbstick.yAxis.value; in.rx = g.rightThumbstick.xAxis.value; in.ry = g.rightThumbstick.yAxis.value;
         lt = g.leftTrigger.value; rt = g.rightTrigger.value;
-        GCControllerButtonInput *in[] = {g.buttonA, g.buttonB, g.buttonX, g.buttonY, g.leftShoulder, g.rightShoulder, g.dpad.up, g.dpad.down, g.dpad.left, g.dpad.right,
-                                         g.buttonMenu, g.buttonOptions, g.leftThumbstickButton, g.rightThumbstickButton};   // in the order of the PAD_* bits
-        for (int k = 0; k < 14; k++) if (in[k].pressed) raw |= 1u << k;
+        GCControllerButtonInput *b[] = {g.buttonA, g.buttonB, g.buttonX, g.buttonY, g.leftShoulder, g.rightShoulder, g.dpad.up, g.dpad.down, g.dpad.left, g.dpad.right,
+                                        g.buttonMenu, g.buttonOptions, g.leftThumbstickButton, g.rightThumbstickButton};   // in the order of the PAD_* bits
+        for (int k = 0; k < 14; k++) if (b[k].pressed) in.raw |= 1u << k;
     }
-    if (test_pad_used) {
-        lx = test_lx; ly = test_ly; rx = test_rx; ry = test_ry; raw = test_pad & 0x3fff;
-        lt = test_pad & PAD_LT ? 1 : 0; rt = test_pad & PAD_RT ? 1 : 0;
+    if (s.test) {
+        int k = s.test - 1; in.lx = test_in[k].lx; in.ly = test_in[k].ly; in.rx = test_in[k].rx; in.ry = test_in[k].ry; in.raw = test_in[k].pad & 0x3fff;
+        lt = test_in[k].pad & PAD_LT ? 1 : 0; rt = test_in[k].pad & PAD_RT ? 1 : 0;
     }
-    if (lt > (prev & PAD_LT ? 0.3f : 0.55f)) raw |= PAD_LT;              // a trigger is a button once it is pulled more than halfway
-    if (rt > (prev & PAD_RT ? 0.3f : 0.55f)) raw |= PAD_RT;
+    if (lt > (prev & PAD_LT ? 0.3f : 0.55f)) in.raw |= PAD_LT;           // a trigger is a button once it is pulled more than halfway
+    if (rt > (prev & PAD_RT ? 0.3f : 0.55f)) in.raw |= PAD_RT;
+    return in;
+}
+static void pad_tap(int vk) { for (int i = 0; vk && i < 4; i++) if (!taps[i].vk) { taps[i].vk = vk; taps[i].at = CACurrentMediaTime(); pad_key(vk, 1); return; } }
+static void pad_count(void)
+{
+    int n = 1; for (int k = 0; k < PLAYERS; k++) { if (k) n += pad_state.p[k].joined != 0; if (slots[k].gc) slots[k].gc.playerIndex = (GCControllerPlayerIndex)k; }
+    pad_state.p[0].joined = 1; pad_state.players = n;
+}
+static void pad_leave(int k)
+{
+    slots[k] = (PadSource){0}; pad_state.p[k].joined = 0; pad_state.p[k].x = pad_state.p[k].y = 0; pad_state.p[k].held = 0; slot_prev[k] = slot_mask[k] = 0; slot_menu[k] = 0; pad_count();
+    fprintf(stderr, "host: player %d leaves\n", k + 1);
+}
+static void pad_sort(void)                               // which controllers are there, and who has them
+{
+    PadSource have[8]; int n = pad_sources(have, 8);
+    for (int k = PLAYERS; k-- > 0;) {
+        int there = 0; for (int i = 0; i < n; i++) there |= pad_same(have[i], slots[k]);
+        if (there || !pad_there(slots[k])) continue;
+        if (k) { pad_leave(k); continue; }
+        int next = 0; for (int j = PLAYERS; j-- > 1;) if (pad_state.p[j].joined) next = j;
+        slots[0] = (PadSource){0}; slot_mask[0] = ~0u;
+        if (next) { PadSource s = slots[next]; pad_leave(next); slots[0] = s; pad_state.promote = next; fprintf(stderr, "host: player %d goes on as the first\n", next + 1); }
+    }
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        int used = 0; for (int k = 0; k < PLAYERS; k++) used |= pad_same(have[i], slots[k]);
+        if (used) continue;
+        if (!pad_there(slots[0])) { slots[0] = have[i]; slot_mask[0] = ~0u; continue; }
+        uint32_t prev = ~0u; for (int j = 0; j < nspare; j++) if (pad_same(spare[j].s, have[i])) prev = spare[j].prev;
+        spare[m].s = have[i]; spare[m++].prev = prev;
+    }
+    if (m > nspare) pad_state.hello++;
+    for (int j = m; j < 8; j++) spare[j].s = (PadSource){0};
+    nspare = m; pad_count();
+}
+static void pad_joins(int state)                         // a controller nobody plays with is picked up
+{
+    for (int i = 0; i < nspare; i++) {
+        PadIn in = pad_read(spare[i].s, spare[i].prev); uint32_t hit = in.raw & ~spare[i].prev; spare[i].prev = in.raw; PadSource s = spare[i].s;
+        int moved = hit || fabsf(in.lx) > 0.5f || fabsf(in.ly) > 0.5f;
+        if (pad_state.players == 1 && (!state || (pad_state.alone && moved))) {   // nobody else to play, or no game yet: it is the first player's now
+            if (!moved) continue;
+            slots[0] = s; slot_mask[0] = 0; pad_sort(); return;
+        }
+        if (!state || !(hit & (PAD_A | PAD_MENU))) continue;
+        for (int k = 1; k < PLAYERS; k++) if (!pad_there(slots[k])) {
+            slots[k] = s; slot_prev[k] = in.raw; slot_mask[k] = in.raw; slot_menu[k] = 0; pad_state.p[k].joined = 1; fprintf(stderr, "host: player %d joins\n", k + 1); pad_sort(); return;
+        }
+    }
+}
+// another player: in the world the buttons are counted for their character; elsewhere they add to the first player's
+static void pad_other(int k, int state, int turned, PadIn *all)
+{
+    volatile PadPlayer *p = &pad_state.p[k]; PadIn in = pad_read(slots[k], slot_prev[k]); double now = CACurrentMediaTime();
+    uint32_t hit = in.raw & ~slot_prev[k], up = slot_prev[k] & ~in.raw; slot_prev[k] = in.raw; if (turned) slot_mask[k] |= in.raw;
+    slot_mask[k] &= in.raw; float len = sqrtf(in.lx * in.lx + in.ly * in.ly), rlen = sqrtf(in.rx * in.rx + in.ry * in.ry);
+    if (state != 1) {
+        p->x = p->y = 0; p->held = 0; slot_menu[k] = 0; all->raw |= in.raw & ~slot_mask[k];
+        if (len > sqrtf(all->lx * all->lx + all->ly * all->ly)) { all->lx = in.lx; all->ly = in.ly; }
+        if (rlen > sqrtf(all->rx * all->rx + all->ry * all->ry)) { all->rx = in.rx; all->ry = in.ry; }
+        return;
+    }
+    p->held = in.raw; p->x = len > 0.22f ? in.lx : 0; p->y = len > 0.22f ? in.ly : 0;
+    if (rlen > 0.22f && sqrtf(all->rx * all->rx + all->ry * all->ry) < 0.22f && !(all->raw & PAD_LB)) { all->rx = in.rx; all->ry = in.ry; }
+    if (hit & PAD_MENU) slot_menu[k] = now;
+    if (slot_menu[k] && (in.raw & PAD_MENU) && !(in.raw & PAD_VIEW) && now - slot_menu[k] > 0.8) { pad_leave(k); pad_sort(); return; }
+    if ((up & PAD_MENU) && slot_menu[k]) { slot_menu[k] = 0; pad_tap(pad_binding("game_pause", 0x20)); }
+    if (hit & PAD_LS) pad_tap(pad_binding("toggle_mini_map", 0x09));
+    for (int b = 0; b < 16; b++) if ((hit >> b & 1) && !((1u << b) & (PAD_MENU | PAD_LS))) p->press[b]++;
+}
+static void pad_tick(int here, double dt)
+{
+    static uint32_t prev, bags; static int was;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    int state = ts.tv_sec + ts.tv_nsec / 1e9 - pad_state.seen < 0.5 ? pad_state.in_game : 0;   // (the world stands still: a menu, a load)
+    int state = ts.tv_sec + ts.tv_nsec / 1e9 - pad_state.seen < 0.5 ? pad_state.in_game : 0, turned = (state == 1) != (was == 1); was = state;   // (the world stands still: a menu, a load)
+    PadIn in = {0};
+    if (here) {
+        for (int k = 1; k < PLAYERS; k++) if (pad_state.refused >> k & 1) { if (pad_state.p[k].joined) { pad_leave(k); pad_sort(); } pad_state.refused &= ~(1u << k); }
+        pad_joins(state); in = pad_read(slots[0], slot_prev[0]); slot_prev[0] = in.raw; slot_mask[0] &= in.raw; in.raw &= ~slot_mask[0];
+        for (int k = 1; k < PLAYERS; k++) if (pad_state.p[k].joined) pad_other(k, state, turned, &in);
+    }
+    for (int i = 0; i < 4; i++) if (taps[i].vk && CACurrentMediaTime() - taps[i].at > 0.06) { pad_key(taps[i].vk, 0); taps[i].vk = 0; }
+    if (bags != pad_state.want_inventory) { bags = pad_state.want_inventory; pad_tap(pad_binding("inventory", 'I')); }
+    float lx = in.lx, ly = in.ly, rx = in.rx, ry = in.ry, lt = in.raw & PAD_LT ? 1 : 0, rt = in.raw & PAD_RT ? 1 : 0; uint32_t raw = in.raw;
 
     // buttons
     static int together; static double tapped[16], since[16]; double now = CACurrentMediaTime();
@@ -158,10 +265,10 @@ static void pad_tick(GCExtendedGamepad *g, double dt)
         else if (was && !is) pad_release(b);
     }
     if (!(raw & both)) together = 0;
-    prev = raw; pad_state.held = raw;
+    prev = raw; pad_state.p[0].held = raw;
 
     // the left stick walks in the world and the right one is the camera; elsewhere both move the pointer
-    if (state == 1 && len > 0.22f) { pad_state.x = lx; pad_state.y = ly; } else pad_state.x = pad_state.y = 0;
+    if (state == 1 && len > 0.22f) { pad_state.p[0].x = lx; pad_state.p[0].y = ly; } else pad_state.p[0].x = pad_state.p[0].y = 0;
     float sx = rx, sy = ry; if (state != 1 && len > rlen) { sx = lx; sy = ly; }
     float px = pad_curve(sx), py = pad_curve(sy);
     pad_state.point_x = state == 4 ? sx : 0; pad_state.point_y = state == 4 ? sy : 0;
@@ -186,20 +293,20 @@ static void pad_tick(GCExtendedGamepad *g, double dt)
 }
 static void pad_watch(void)                             // reads the controller while there is one
 {
-    int have = test_pad_used || GCController.controllers.count > 0;
+    pad_sort(); int have = pad_there(slots[0]);
     if (have && !pad_timer) {
         __block double last = 0; pad_state.connected = 1;
         pad_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
         dispatch_source_set_timer(pad_timer, DISPATCH_TIME_NOW, 4 * NSEC_PER_MSEC, NSEC_PER_MSEC);
         dispatch_source_set_event_handler(pad_timer, ^{
             double now = CACurrentMediaTime(), dt = last ? fmin(now - last, 0.05) : 0; last = now;
-            pad_tick((GCController.current ?: GCController.controllers.firstObject).extendedGamepad, dt);
+            pad_tick(1, dt);
         });
         dispatch_resume(pad_timer);
-        fprintf(stderr, "host: controller connected (%s)\n", test_pad_used ? "test" : GCController.controllers.firstObject.vendorName.UTF8String ?: "?");
+        fprintf(stderr, "host: controller connected (%s)\n", slots[0].test ? "test" : slots[0].gc.vendorName.UTF8String ?: "?");
     } else if (!have && pad_timer) {
         dispatch_source_cancel(pad_timer); pad_timer = nil;
-        pad_tick(nil, 0); for (int b = 0; b < 16; b++) pad_release(b);   // let go of everything
+        pad_tick(0, 0); for (int b = 0; b < 16; b++) pad_release(b);   // let go of everything
         pad_state.connected = 0; fprintf(stderr, "host: controller disconnected\n");
     }
 }
@@ -212,8 +319,9 @@ static void controller_start(const char *drive_c)
         [NSNotificationCenter.defaultCenter addObserverForName:n object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { (void)note; pad_watch(); }];
     pad_watch();
 }
-static void pad_test(void)                              // a scripted controller has been touched (script_tick, test mode only)
+static void pad_test(int k)                              // the k-th scripted controller has been touched (script_tick, test mode only)
 {
-    if (test_pad_used || !controller_on()) return;
-    test_pad_used = 1; dispatch_async(dispatch_get_main_queue(), ^{ pad_watch(); });
+    if (!controller_on() || test_in[k].there) return;
+    test_in[k].there = test_pad_used = 1; dispatch_async(dispatch_get_main_queue(), ^{ pad_watch(); });
 }
+static void pad_unplug(int k) { test_in[k].there = 0; dispatch_async(dispatch_get_main_queue(), ^{ pad_watch(); }); }

@@ -230,7 +230,7 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
             if (fno == a->frame + (uint32_t)a->y) { w32_keys[a->x & 0xff] = 0; post(0x101, (uint32_t)a->x, 0xc0000001u); }
         } else if (!strcmp(a->kind, "shot") && fno == a->frame) shot = a->path;
         else if (!strcmp(a->kind, "hud") && fno == a->frame) script_hud(a->path);
-        else if (!strcmp(a->kind, "stick") || !strcmp(a->kind, "rstick") || !strcmp(a->kind, "pad")) { if (fno >= a->frame) script_pad(a->kind, a->x, a->y, fno - a->frame); }
+        else if (!strncmp(a->kind, "stick", 5) || !strncmp(a->kind, "rstick", 6) || !strncmp(a->kind, "pad", 3) || !strcmp(a->kind, "unplug")) { if (fno >= a->frame) script_pad(a->kind, a->x, a->y, fno - a->frame); }
         else if (!strcmp(a->kind, "lag") && fno == a->frame) { void dp8_set_lag(int, int); dp8_set_lag(a->x, a->y); fprintf(stderr, "DungeonSiegeNative: lag %d ms, jitter %d ms\n", a->x, a->y); }
         else if (!strcmp(a->kind, "peek") && fno == a->frame) {
             extern uint8_t *G_MEM; char *e = a->path; uint32_t at = (uint32_t)strtoul(e, &e, 16), v = 0;
@@ -397,15 +397,17 @@ static void rel_motion(double gx, double gy)
 #include "pad_hud.h"
 static void script_hands_off(void) { pad_state.hands = 0; }
 static void script_hud(const char *path) { NSString *p = @(path); dispatch_async(dispatch_get_main_queue(), ^{ hud_shot(win.contentView, p.UTF8String); }); }
-/* stick:x,y and rstick:x,y in percent, held until the next one; pad:buttons,frames */
+/* stick:x,y and rstick:x,y in percent, held until the next one; pad:buttons,frames; with b, c or d after the word: another controller */
 static void script_pad(const char *kind, int x, int y, uint32_t age)
 {
-    if (!strcmp(kind, "pad")) {
-        if (!age) { pad_test(); test_pad |= (uint32_t)x; }
-        if (age == (uint32_t)(y > 0 ? y : 6)) test_pad &= ~(uint32_t)x;
+    size_t n = strlen(kind); int k = n > 3 && kind[n - 1] >= 'b' && kind[n - 1] <= 'd' && strcmp(kind, "pad") ? kind[n - 1] - 'a' : 0;
+    if (!strcmp(kind, "unplug")) { if (!age && x >= 1 && x <= PLAYERS) pad_unplug(x - 1); return; }
+    if (!strncmp(kind, "pad", 3)) {
+        if (!age) { pad_test(k); test_in[k].pad |= (uint32_t)x; }
+        if (age == (uint32_t)(y > 0 ? y : 6)) test_in[k].pad &= ~(uint32_t)x;
     } else if (!age) {
-        pad_test();
-        if (*kind == 'r') { test_rx = x / 100.0f; test_ry = y / 100.0f; } else { test_lx = x / 100.0f; test_ly = y / 100.0f; }
+        pad_test(k);
+        if (*kind == 'r') { test_in[k].rx = x / 100.0f; test_in[k].ry = y / 100.0f; } else { test_in[k].lx = x / 100.0f; test_in[k].ly = y / 100.0f; }
     }
 }
 
@@ -748,7 +750,7 @@ static void quick_exit_watch(void)
             GCExtendedGamepad *g = c.extendedGamepad;
             if (g && g.buttonMenu.pressed && g.buttonOptions.pressed) held = 1;
         }
-        if ((test_pad & (PAD_VIEW | PAD_MENU)) == (PAD_VIEW | PAD_MENU)) held = 1;                  /* a scripted controller */
+        if ((test_in[0].pad & (PAD_VIEW | PAD_MENU)) == (PAD_VIEW | PAD_MENU)) held = 1;                  /* a scripted controller */
         if (!held) { since = 0; return; }
         if (!since) since = CACurrentMediaTime();
         else if (CACurrentMediaTime() - since >= 1.5) { fprintf(stderr, "host: quick exit (View + Menu held)\n"); [NSApp terminate:nil]; }

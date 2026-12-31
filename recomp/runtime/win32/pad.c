@@ -15,9 +15,14 @@
 #include "view.h"
 
 volatile PadState pad_state;
-int play_frame(Ctx *c, int state, uint32_t *m, int n);               /* play.c */
+/* play.c */
+int play_frame(Ctx *c, int state, uint32_t *m, int n);
 void play_left(void);
-uint32_t pad_hero;                                                  /* the one being played, as of this frame */
+int play_group(Ctx *c, int who, const uint32_t *m, int n, uint32_t *out);  /* the characters that player's stick walks, the one that leads first */
+int play_stands(int who);                                           /* that player's stick does something else now */
+void play_say(int who, const char *text);
+int play_heroes(uint32_t *go);                                       /* the characters that are played */
+uint32_t pad_hero;                                                  /* the first player's character, as of this frame */
 
 struct GoEnums en;
 int enums(Ctx *c)
@@ -254,11 +259,13 @@ int pad_follow(Ctx *c)
  * the sides */
 static const struct { float metres, degrees; } legs[] = {{4.5f, 0}, {2.2f, 0}, {1.1f, 0}, {2.2f, 30}, {2.2f, -30}, {1.8f, 55}, {1.8f, -55}, {1.5f, 75}, {1.5f, -75}};
 #define NLEGS ((int)(sizeof legs / sizeof *legs))
-typedef struct { uint32_t go, leg; double at, blocked, looked; float ix, iy, near, slide, reach; int held_off, k, same; } Walker;   /* leg: the place it was sent to (guest SiegePos), the k-th of legs[] */
+typedef struct { int who; uint32_t go, leg; double at, blocked, looked; float ix, iy, near, slide, reach; int held_off, k, same; } Walker;   /* who: the player whose stick walks it; leg: the place it was sent to (guest SiegePos), the k-th of legs[] */
 static Walker walkers[16];
-static int walking;                         /* the stick was held last frame */
-static double clicked; static float click_x, click_y; static int ordered;   /* an order given with a button (play.c), and the stick then */
-void pad_ordered(void) { ordered = 1; }
+static struct {                              /* each player's stick */
+    int walking;                             /* it was held last frame */
+    double clicked; float click_x, click_y; int ordered;   /* an order given with a button (play.c), and the stick then */
+} sticks[PLAYERS];
+void pad_ordered(int who) { sticks[who].ordered = 1; }
 
 static int place_ahead(Ctx *c, uint32_t go, V3 dir, float d, uint32_t out)
 {
@@ -321,10 +328,15 @@ static Walker *walker(uint32_t go, int make)
     Walker *spare = 0;
     for (int i = 0; i < 16; i++) { if (walkers[i].go == go) return &walkers[i]; if (!walkers[i].go && !spare) spare = &walkers[i]; }
     if (!make || !spare) return 0;
-    spare->go = go; spare->at = spare->blocked = spare->looked = 0; spare->slide = spare->reach = 0; spare->held_off = spare->k = spare->same = 0; if (!spare->leg) spare->leg = heap_alloc(w32_process_heap, 8, 16);
+    spare->go = go; spare->who = 0; spare->at = spare->blocked = spare->looked = 0; spare->slide = spare->reach = 0; spare->held_off = spare->k = spare->same = 0; if (!spare->leg) spare->leg = heap_alloc(w32_process_heap, 8, 16);
     return spare->leg ? spare : 0;
 }
-static void forget(void) { walking = 0; for (int i = 0; i < nstrides; i++) strides[i].steered = 0; for (int i = 0; i < 16; i++) walkers[i].go = 0; }
+static void let_go(int who)                                          /* the ones that player walked are the engine's again */
+{
+    sticks[who].walking = 0;
+    for (int i = 0; i < 16; i++) if (walkers[i].go && walkers[i].who == who) { Stride *q = stride(walkers[i].go); if (q) q->steered = 0; walkers[i].go = 0; }
+}
+static void forget(void) { for (int i = 0; i < PLAYERS; i++) sticks[i].walking = 0; for (int i = 0; i < nstrides; i++) strides[i].steered = 0; for (int i = 0; i < 16; i++) walkers[i].go = 0; }
 /* A stop order lets the plan run on to the end of the stretch being walked. The character stops where it is, and what it
  * is told next starts from there. (As a guest in someone else's game it goes to where the host has it.) */
 static void halt(Ctx *c, uint32_t go, uint32_t mind, double now)
@@ -344,28 +356,47 @@ static void settle(Ctx *c, double now)                               /* the ones
         if (!mind || (told && (q->off < 0.15f || now - q->held > 0.6)) || now - q->held > 1 || (q->ended && now - q->held > 0.05)) q->hold = 0;
     }
 }
-static void stop(Ctx *c, const uint32_t *m, int n, double now)
+static void stop(Ctx *c, int who, const uint32_t *m, int n, double now)
 {
     for (int i = 0; i < n; i++) {
-        uint32_t mind = walker(m[i], 0) && is_alive(c, m[i]) ? GO_MIND(m[i]) : 0; if (!mind) continue;
+        Walker *w = walker(m[i], 0); uint32_t mind = w && w->who == who && is_alive(c, m[i]) ? GO_MIND(m[i]) : 0; if (!mind) continue;
         if (is_busy(c, mind) && front_job(c, mind) != en.move) continue;   /* an attack or another order given meanwhile plays on */
         halt(c, m[i], mind, now);
         LOG("stop %08x\n", m[i]);
     }
-    forget();
+    let_go(who);
 }
-static void walk(Ctx *c, const uint32_t *m, int n, double now)
+/* Several players share one picture (view.c), so nobody walks away from the others farther than fits in it: that part of
+ * the way is taken out, and what is left goes along the edge. 0: nothing is left */
+#define TOGETHER 19.0f
+static int stay_near(Ctx *c, int who, uint32_t go, V3 *d)
 {
-    float x = pad_state.x, y = pad_state.y, l = sqrtf(x * x + y * y);
-    if (l < 0.01f) { ordered = 0; if (walking) stop(c, m, n, now); return; }
-    x /= l; y /= l;
-    V3 f; if (!camera_forward(c, &f)) return;
-    V3 d = {f.x * y - f.z * x, 0, f.z * y + f.x * x};                /* right of forward on screen is (-f.z, 0, f.x) */
-    if (ordered) { ordered = 0; clicked = now; click_x = x; click_y = y; for (int i = 0; i < 16; i++) walkers[i].held_off = 1; }
-    walking = 1; int walked = 0; V3 lead = {0, 0, 0};
+    uint32_t o[PLAYERS]; int n = view_shared() ? play_heroes(o) : 0; if (n < 2) return 1;
+    V3 h = world(c, go_pos(c, go));
     for (int i = 0; i < n; i++) {
-        uint32_t go = m[i], mind; if (!is_selected(c, go) || !is_alive(c, go) || !(mind = GO_MIND(go))) continue;
+        if (o[i] == go) continue;
+        V3 e = sub(h, world(c, go_pos(c, o[i]))); e.y = 0; float far = len2(e), out = far > 0.1f ? dot2(*d, e) / far : 0;
+        if (far > TOGETHER && out > 0) *d = mad(*d, e, -out / far);
+    }
+    float l = len2(*d); if (l < 0.35f) { static double said; if (now_s() - said > 4) { said = now_s(); play_say(who, "Too far from the others"); } return 0; }
+    d->x /= l; d->z /= l; return 1;
+}
+static void walk(Ctx *c, int who, const uint32_t *m, int n, double now)
+{
+    float x = pad_state.p[who].x, y = pad_state.p[who].y, l = sqrtf(x * x + y * y); uint32_t g[16]; int ng; V3 f;
+    if (l < 0.01f || play_stands(who) || !(ng = play_group(c, who, m, n, g))) { sticks[who].ordered = 0; if (sticks[who].walking) stop(c, who, m, n, now); return; }
+    x /= l; y /= l;
+    if (!camera_forward(c, &f)) return;
+    V3 d = {f.x * y - f.z * x, 0, f.z * y + f.x * x};                /* right of forward on screen is (-f.z, 0, f.x) */
+    if (!stay_near(c, who, g[0], &d)) { if (sticks[who].walking) stop(c, who, m, n, now); return; }
+    double clicked; float click_x, click_y;
+    if (sticks[who].ordered) { sticks[who].ordered = 0; sticks[who].clicked = now; sticks[who].click_x = x; sticks[who].click_y = y; for (int i = 0; i < ng; i++) { Walker *w = walker(g[i], 1); if (w) w->held_off = 1; } }
+    clicked = sticks[who].clicked; click_x = sticks[who].click_x; click_y = sticks[who].click_y;
+    sticks[who].walking = 1; int walked = 0; V3 lead = {0, 0, 0};
+    for (int i = 0; i < ng; i++) {
+        uint32_t go = g[i], mind; if (!is_alive(c, go) || !(mind = GO_MIND(go))) continue;
         Walker *w = walker(go, 1); if (!w) continue;
+        w->who = who;
         int place = walked++;                                         /* 0 leads, the others follow in a double file */
         if (!place) lead = world(c, w->at ? w->leg : go_pos(c, go));
         if (w->held_off) {                                           /* A while walking (attack, talk, pick up): the order plays until the stick turns away from it */
@@ -468,7 +499,7 @@ static void walk_trace(Ctx *c, uint32_t go, double now)
     if (have) {
         V3 d = sub(h, world(c, prev)), ct = sub(world(c, tp), world(c, prev + 16)), cc = sub(world(c, cp), world(c, prev + 32));
         fprintf(stderr, "trace %.4f %.4f %.4f %.1f %.1f %u %.4f %.4f %.2f %.2f\n", now, now - last, sqrtf(d.x * d.x + d.z * d.z), atan2f(dot(d, r), dot(d, f)) * 57.29578f,
-                atan2f(dot(t, r), dot(t, f)) * 57.29578f, front_job(c, GO_MIND(go)), sqrtf(dot(ct, ct)), sqrtf(dot(cc, cc)), pad_state.x, pad_state.y);
+                atan2f(dot(t, r), dot(t, f)) * 57.29578f, front_job(c, GO_MIND(go)), sqrtf(dot(ct, ct)), sqrtf(dot(cc, cc)), pad_state.p[0].x, pad_state.p[0].y);
     }
     memcpy(GP(prev), GP(p), 16); memcpy(GP(prev + 16), GP(tp), 16); memcpy(GP(prev + 32), GP(cp), 16); last = now; have = 1;
 }
@@ -484,13 +515,13 @@ static void frame(Ctx *c)
         static double menu_t; static int menu; if (now - menu_t > 0.1 || now < menu_t) { menu_t = now; menu = menu_open(c); }
         uint32_t app = rt_r32(G_MEM, 0x79cf74u); int paused = app && G_MEM[app + 0x7c];   /* AppModule::IsUserPaused */
         if (n) state = menu ? 2 : paused ? 3 : 1;
-        for (int i = 0; i < n && !pad_hero; i++) if (is_selected(c, m[i]) && is_alive(c, m[i])) pad_hero = m[i];
-        if (!pad_hero && n) pad_hero = m[0];
         pad_state.lists = menu == 2;
         state = play_frame(c, state, m, n);
-        if (state == 1) walk(c, m, n, now);
-        else if (walking && n) stop(c, m, n, now);
-        else forget();
+        for (int who = 0; who < PLAYERS; who++) {
+            if (state == 1 && (!who || pad_state.p[who].joined)) walk(c, who, m, n, now);
+            else if (sticks[who].walking && n) stop(c, who, m, n, now);
+            else let_go(who);
+        }
         for (int i = nstrides; i-- > 0;) { int k = 0; while (k < n && m[k] != strides[i].go) k++; if (k == n) strides[i] = strides[--nstrides]; }   /* left the party: its Go may be gone */
         if (n) settle(c, now);
         if (logging() && n) {                                         /* what the first of them is doing, when it changes */
@@ -510,7 +541,7 @@ static void frame(Ctx *c)
 void pad_frame(Ctx *c)
 {
     frames++;
-    if (!pad_state.connected) { if (walking) forget(); for (int i = 0; i < nstrides; i++) strides[i].hold = 0; return; }
+    if (!pad_state.connected) { for (int i = 0; i < PLAYERS; i++) if (sticks[i].walking) forget(); for (int i = 0; i < nstrides; i++) strides[i].hold = 0; return; }
     uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top;   /* the caller's registers: `this` is in ecx */
     double t0 = logging() ? now_s() : 0;
     frame(c); c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top;

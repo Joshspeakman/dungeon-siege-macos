@@ -239,7 +239,8 @@ network, and the firewall (if it is on) whether it may accept incoming connectio
 In the game the mouse or trackpad controls the cursor, a two-finger click is a right click, sliding two
 fingers forward or back zooms, and sliding them left or right turns the camera. The game's keyboard shortcuts work as on Windows; **Cmd+Tab** switches away and **Cmd+Q** quits.
 A controller works too: it walks, targets the nearest enemy, casts, gives the companions orders, and has two more camera
-views, over the shoulder and first person. The buttons are listed in
+views, over the shoulder and first person. Up to four players can share the screen, each with a controller and a
+character of the party, and can join or leave at any time. The buttons are listed in
 [docs/CONTROLLER.md](docs/CONTROLLER.md).
 
 EAX is implemented in software on the Mac: the original Miles provider feeds DirectSound3D and EAX 1.0/2.0 properties into the native mixer. Room decay, early reflections, high-frequency damping, source positioning, distance, cones, Doppler, obstruction and occlusion are processed before Core Audio output. The game controls which sounds enter the room effect, so dry areas and sounds remain dry. This reproduces the environmental behavior, not the exact sound of a particular Creative card. The setting is shared with the game's `eax_enabled` preference.
