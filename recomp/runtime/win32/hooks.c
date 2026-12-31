@@ -8,8 +8,7 @@
  * Fog distances scale with the setting, and every mood gets a world frustum of the game's default 45 x 60 m times the setting (the
  * frustum is the part of the world kept loaded and drawn; the SeeFar mod uses 72 x 96 m, about 160%). */
 #include "w32.h"
-#include "ext.h"
-#include "pad.h"
+#include "view.h"
 #include <math.h>
 #include <time.h>
 
@@ -90,13 +89,15 @@ static void camera_turn(Ctx *c)
     uint32_t input = rt_r32(G_MEM, 0x7a0608u), busy = rt_r32(G_MEM, 0x7a0620u);
     if (rt_r8(G_MEM, c->ebx + 0x88u) || (busy && rt_r8(G_MEM, busy + 0x54u))) t = turn_left = 0;   /* turning is locked, or the rotate keys are being ignored */
     pthread_mutex_unlock(&turn_lock);
-    if (t == 0) return;
-    t *= gf(c->ebx + 0x50u);                                          /* the keys' speed, radians a second */
-    float turn = (float)(c->st[c->top & 7] + (input && rt_r8(G_MEM, input + 0x53u) ? t : -t));   /* +0x53: the game's invert option */
-    c->st[c->top & 7] = turn; sf(c->ebp - 0x10u, turn);
+    if (t != 0) {
+        t *= gf(c->ebx + 0x50u);                                      /* the keys' speed, radians a second */
+        float turn = (float)(c->st[c->top & 7] + (input && rt_r8(G_MEM, input + 0x53u) ? t : -t));   /* +0x53: the game's invert option */
+        c->st[c->top & 7] = turn; sf(c->ebp - 0x10u, turn);
+    }
+    view_turned(-(float)c->st[c->top & 7]);                           /* a controller's other views turn with it */
 }
 
-/* A controller's triggers zoom (pad_state.zoom, -1..1): this frame's change of the camera's distance goes where the zoom keys'
+/* A controller's right stick zooms (pad_state.zoom, -1..1): this frame's change of the camera's distance goes where the zoom keys'
  * share goes ([ebx+0xc4], [ebx+0x5c] = the keys' speed), so that it glides and stops at the game's own limits. */
 static void camera_zoom(Ctx *c)
 {

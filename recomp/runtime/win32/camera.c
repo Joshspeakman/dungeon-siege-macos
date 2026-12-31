@@ -17,10 +17,7 @@
  * equally long, so the characters hopped to and fro on the screen, and at 120 frames a second that is seen as a second
  * image of them. So once the party has taken this frame's step (GoParty::Update) the noted place is moved along with it,
  * and every note in the list carries the time of the frame it was drawn in. DS_STOCK_CAMERA=1 keeps the game's own. */
-#include "w32.h"
-#include "ext.h"
-#include <math.h>
-#include <time.h>
+#include "view.h"
 
 #define STEP 0.01667                                                  /* the game's constant (0x726758) */
 enum { NOTES = 64, PLACES = 20 };
@@ -31,9 +28,8 @@ static Place wrote[PLACES][2]; static int nwrote; static uint32_t first_node, la
 
 static struct { uint32_t go, agent, tick; Place at; } led; static uint32_t tick;   /* the one the camera follows, the UICamera, and where it stood when that noted its place */
 void pad_hold(Ctx *c);                                                 /* pad.c */
-uint32_t gpstr(Ctx *c, const char *text);                              /* loa.c */
 static int stock(void) { static int v = -1; if (v < 0) v = getenv("DS_STOCK_CAMERA") != 0; return v; }
-static double now_s(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
+static double fine_s(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
 static void to_ref(Ctx *c, uint32_t eng, const Place *p, uint32_t ref, float out[3])   /* a place in the space of the node `ref` */
 {
     if (p->node == ref) { out[0] = p->x; out[1] = p->y; out[2] = p->z; return; }
@@ -58,7 +54,7 @@ static void even(Ctx *c)
     /* is it still what was written last frame, but for one the game has added in front? */
     int added = e[0] != first_node, same = nnotes && cam == last_cam && n >= nwrote && n <= nwrote + added;
     for (int i = 0; same && i < nwrote && i + added < n; i++) same = !memcmp(GP(e[i + added] + 8), wrote[i], 32);
-    static double drawn; double now = now_s(), then = now - drawn < 0.25 ? drawn : now - STEP; drawn = now;   /* then: the last frame's time, whose place the camera still has */
+    static double drawn; double now = fine_s(), then = now - drawn < 0.25 ? drawn : now - STEP; drawn = now;   /* then: the last frame's time, whose place the camera still has */
     if (!same) {                                                      /* the game's own list: take it as it is */
         nnotes = 0; for (int i = n; i-- > 0;) { if (nnotes == NOTES) break; notes[nnotes].t = then - i * STEP; memcpy(notes[nnotes++].at, GP(e[i] + 8), 32); }
     } else note(then, cam);
@@ -111,6 +107,7 @@ static void party_update(Ctx *c)
 }
 void camera_even(Ctx *c)                                              /* at WorldTime::Update */
 {
+    view_frame(c);
     if (rt_r32(G_MEM, PARTY_UPDATE_AT) == PARTY_UPDATE) rt_w32(G_MEM, PARTY_UPDATE_AT, w32_thunk_register("camera!GoParty::Update", party_update));
     tick++; if (stock()) return;
     uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top; even(c); c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top;

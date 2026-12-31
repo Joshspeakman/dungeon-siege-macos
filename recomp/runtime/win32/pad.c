@@ -12,52 +12,14 @@
  * direction is turned into a character's node space through the node's own axes measured that way.
  *
  * With no controller connected (or the launcher's Controller row off) pad_frame returns at once. */
-#include "w32.h"
-#include "ext.h"
-#include "pad.h"
-#include <math.h>
-#include <time.h>
+#include "view.h"
 
 volatile PadState pad_state;
+void play_frame(Ctx *c, int state);                                 /* play.c */
+uint32_t pad_hero;                                                  /* the one being played, as of this frame */
 
-#define FX(name) ({ static uint32_t _a; if (!_a) _a = ext_export(name); _a; })
-int party_members(Ctx *c, uint32_t *out, int max);                          /* loa.c */
-uint32_t gpstr(Ctx *c, const char *text);                                   /* loa.c: a gpstring of the text (kept) */
-int vm_committed(uint32_t addr, uint32_t size);
-static uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
-static double now_s(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec + ts.tv_nsec / 1e9; }
-static int logging(void) { static int v = -1; if (v < 0) v = getenv("DS_PADLOG") != 0; return v; }
-#define LOG(...) do { if (logging()) fprintf(stderr, "pad: " __VA_ARGS__); } while (0)
-
-/* ---------------------------------------------------------------- engine access */
-static uint32_t scratch(Ctx *c, uint32_t n) { c->esp -= (n + 15) & ~15u; return c->esp; }
-#define go_comp(go, getter) ({ uint32_t _go = (go); _go ? ext_thiscall(c, FX(getter), _go, 0, 0) : 0; })
-#define GO_MIND(go)      go_comp(go, "?GetMind@Go@@QAEPAVGoMind@@XZ")
-#define ENGINE()         rt_r32(G_MEM, 0x7a05fcu)                     /* siege::SiegeEngine */
-static uint32_t go_pos(Ctx *c, uint32_t go)                        /* the Go's SiegePos (guest address) */
-{
-    uint32_t pl = go_comp(go, "?GetPlacement@Go@@QAEPAVGoPlacement@@XZ");
-    return pl ? ext_thiscall(c, FX("?GetPosition@GoPlacement@@QBEABUSiegePos@@XZ"), pl, 0, 0) : 0;
-}
-/* a FuBi enum constant by name (as loa.c fubi_enum, but safe for flag enums, whose ToString returns no string for a
- * value that isn't a constant), looked up once */
-static int enum_lookup(Ctx *c, const char *type, const char *name, uint32_t *out)
-{
-    for (uint32_t sp = rt_r32(G_MEM, 0x79cf38u); sp; sp = rt_r32(G_MEM, sp + 0x28)) {
-        uint32_t n = rt_r32(G_MEM, sp); if (!n || strcmp(GS(n), type)) continue;
-        uint32_t to_string = rt_r32(G_MEM, sp + 0xc), b = rt_r32(G_MEM, sp + 0x1c), e = rt_r32(G_MEM, sp + 0x20);
-        for (int pass = 0; pass < 2; pass++)
-            for (uint32_t k = 0; k < (pass ? 32u : 512u); k++) {
-                uint32_t v = pass ? 1u << k : b + k; if (!pass && v >= e) break;
-                uint32_t r = w32_callback(c, to_string, 1, &v);
-                if (r < 0x10000 || !vm_committed(r, 1) || !vm_committed(r + (uint32_t)strlen(name), 1)) continue;
-                if (!strcasecmp(GS(r), name)) { *out = v; return 1; }
-            }
-    }
-    return 0;
-}
-static struct { int looked, ok; uint32_t alive, clear, human, move, fidget; } en;
-static int enums(Ctx *c)
+struct GoEnums en;
+int enums(Ctx *c)
 {
     if (en.looked) return en.ok;
     en.looked = 1;
@@ -67,36 +29,9 @@ static int enums(Ctx *c)
     LOG("alive %u, clear %u, human %u, move %u (%s)\n", en.alive, en.clear, en.human, en.move, en.ok ? "found" : "missing: no walking");
     return en.ok;
 }
-static int is_selected(Ctx *c, uint32_t go) { return go && (ext_thiscall(c, FX("?IsSelected@Go@@QBE_NXZ"), go, 0, 0) & 0xff); }
-static int is_alive(Ctx *c, uint32_t go)
-{
-    uint32_t as = go_comp(go, "?GetAspect@Go@@QAEPAVGoAspect@@XZ");
-    return as && ext_thiscall(c, FX("?GetLifeState@GoAspect@@QBE?AW4eLifeState@@XZ"), as, 0, 0) == en.alive;
-}
-static uint32_t front_job(Ctx *c, uint32_t mind) { return ext_thiscall(c, FX("?GetFrontActionJat@GoMind@@QBE?AW4eJobAbstractType@@XZ"), mind, 0, 0); }
-static int is_busy(Ctx *c, uint32_t mind) { return ext_thiscall(c, FX("?AmBusy@GoMind@@QBE_NXZ"), mind, 0, 0) & 0xff; }
-
-typedef struct { float x, y, z; } V3;
-static float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-static V3 sub(V3 a, V3 b) { V3 r = {a.x - b.x, a.y - b.y, a.z - b.z}; return r; }
-static V3 world(Ctx *c, uint32_t sp)                               /* a SiegePos in the frame of the node the camera follows */
-{
-    V3 r = {0, 0, 0}; uint32_t eng = ENGINE(); if (!eng || !sp) return r;
-    uint32_t refp = rt_r32(G_MEM, eng + 0x38); if (!refp) return r;
-    uint32_t esp = c->esp, buf = scratch(c, 32);                    /* the frame's origin {0, 0, 0, node} at buf, the result at buf + 16 */
-    rt_w32(G_MEM, buf, 0); rt_w32(G_MEM, buf + 4, 0); rt_w32(G_MEM, buf + 8, 0); rt_w32(G_MEM, buf + 12, rt_r32(G_MEM, refp));
-    uint32_t a[3] = {buf + 16, buf, sp}; w32_callback(c, 0x678e0eu, 3, a);   /* GetSiegeDifference(out, a, b) = b - a */
-    r.x = rt_rf32(G_MEM, buf + 16); r.y = rt_rf32(G_MEM, buf + 20); r.z = rt_rf32(G_MEM, buf + 24);
-    c->esp = esp; return r;
-}
-static V3 world_of(Ctx *c, uint32_t node, float x, float y, float z)
-{
-    uint32_t esp = c->esp, sp = scratch(c, 16);
-    rt_wf32(G_MEM, sp, x); rt_wf32(G_MEM, sp + 4, y); rt_wf32(G_MEM, sp + 8, z); rt_w32(G_MEM, sp + 12, node);
-    V3 r = world(c, sp); c->esp = esp; return r;
-}
 static int camera_forward(Ctx *c, V3 *fwd)                         /* the camera's direction along the ground */
 {
+    if (view_heading(c, fwd)) return 1;
     uint32_t eng = ENGINE(); if (!eng) return 0;
     uint32_t cam = ext_thiscall(c, FX("?GetCamera@SiegeEngine@siege@@QBEABVSiegeCamera@2@XZ"), eng, 0, 0); if (!cam) return 0;
     uint32_t cp = ext_thiscall(c, FX("?GetCameraSiegePos@SiegeCamera@siege@@QBEABUSiegePos@@XZ"), cam, 0, 0);
@@ -128,9 +63,6 @@ static uint32_t world_state(void) { uint32_t w = rt_r32(G_MEM, 0x7a05c0u); retur
 #define FOLLOWER_UPDATE 0x5fbb3cu
 static double rd64(uint32_t a) { double d; memcpy(&d, GP(a), 8); return d; }
 static void wr64(uint32_t a, double d) { memcpy(GP(a), &d, 8); }
-static V3 r_v3(uint32_t a) { V3 v = {rt_rf32(G_MEM, a), rt_rf32(G_MEM, a + 4), rt_rf32(G_MEM, a + 8)}; return v; }
-static void w_v3(uint32_t a, V3 v) { rt_wf32(G_MEM, a, v.x); rt_wf32(G_MEM, a + 4, v.y); rt_wf32(G_MEM, a + 8, v.z); }
-static V3 mad(V3 a, V3 b, float k) { V3 r = {a.x + b.x * k, a.y + b.y * k, a.z + b.z * k}; return r; }
 static Stride *stride(uint32_t go) { for (int i = 0; i < nstrides; i++) if (strides[i].go == go) return &strides[i]; return 0; }
 static void stride_on(uint32_t go)
 {
@@ -142,8 +74,6 @@ static void stride_on(uint32_t go)
 static uint32_t frames;                                              /* counted by pad_frame */
 static uint32_t world_ref(void) { uint32_t eng = ENGINE(), p = eng ? rt_r32(G_MEM, eng + 0x38) : 0; return p ? rt_r32(G_MEM, p) : 0; }
 static void stride_want(uint32_t go, V3 d, int walks) { Stride *q = stride(go); if (q) { q->want = d; q->walks = walks; q->want_ref = world_ref(); q->want_frame = frames; } }
-static float len2(V3 v) { return sqrtf(v.x * v.x + v.z * v.z); }     /* along the ground */
-static float dot2(V3 a, V3 b) { return a.x * b.x + a.z * b.z; }
 /* where the plan has the character at `now` and how fast, in the world's frame, from the curve of the waypoint w */
 static void plan_at(Ctx *c, uint32_t w, int last, double now, V3 *x, V3 *v)
 {
@@ -326,7 +256,8 @@ static const struct { float metres, degrees; } legs[] = {{4.5f, 0}, {2.2f, 0}, {
 typedef struct { uint32_t go, leg; double at, blocked, looked; float ix, iy, near, slide, reach; int held_off, k, same; } Walker;   /* leg: the place it was sent to (guest SiegePos), the k-th of legs[] */
 static Walker walkers[16];
 static int walking;                         /* the stick was held last frame */
-static uint32_t clicks_seen; static double clicked; static float click_x, click_y;   /* an order given with A, and the stick then */
+static double clicked; static float click_x, click_y; static int ordered;   /* an order given with a button (play.c), and the stick then */
+void pad_ordered(void) { ordered = 1; }
 
 static int place_ahead(Ctx *c, uint32_t go, V3 dir, float d, uint32_t out)
 {
@@ -425,11 +356,11 @@ static void stop(Ctx *c, const uint32_t *m, int n, double now)
 static void walk(Ctx *c, const uint32_t *m, int n, double now)
 {
     float x = pad_state.x, y = pad_state.y, l = sqrtf(x * x + y * y);
-    if (l < 0.01f) { if (walking) stop(c, m, n, now); return; }
+    if (l < 0.01f) { ordered = 0; if (walking) stop(c, m, n, now); return; }
     x /= l; y /= l;
     V3 f; if (!camera_forward(c, &f)) return;
     V3 d = {f.x * y - f.z * x, 0, f.z * y + f.x * x};                /* right of forward on screen is (-f.z, 0, f.x) */
-    if (pad_state.clicks != clicks_seen) { clicks_seen = pad_state.clicks; clicked = now; click_x = x; click_y = y; for (int i = 0; i < 16; i++) walkers[i].held_off = 1; }
+    if (ordered) { ordered = 0; clicked = now; click_x = x; click_y = y; for (int i = 0; i < 16; i++) walkers[i].held_off = 1; }
     walking = 1; int walked = 0; V3 lead = {0, 0, 0};
     for (int i = 0; i < n; i++) {
         uint32_t go = m[i], mind; if (!is_selected(c, go) || !is_alive(c, go) || !(mind = GO_MIND(go))) continue;
@@ -544,7 +475,7 @@ static void walk_trace(Ctx *c, uint32_t go, double now)
 /* ---------------------------------------------------------------- once a frame, at WorldTime::Update (hooks.c) */
 static void frame(Ctx *c)
 {
-    double now = now_s(); int state = 0;
+    double now = now_s(); int state = 0; pad_hero = 0;
     uint32_t ws = rt_r32(G_MEM, rt_r32(G_MEM, 0x7a05c0u) + 0x20);
     int in_game = w32_callback(c, FX("?IsInGame@@YA_NW4eWorldState@@@Z"), 1, &ws) & 0xff;
     if (in_game && ws != 27 && enums(c)) {                             /* 27: ws_sp_nis, a cutscene plays */
@@ -552,7 +483,10 @@ static void frame(Ctx *c)
         static double menu_t; static int menu; if (now - menu_t > 0.1 || now < menu_t) { menu_t = now; menu = menu_open(c); }
         uint32_t app = rt_r32(G_MEM, 0x79cf74u); int paused = app && G_MEM[app + 0x7c];   /* AppModule::IsUserPaused */
         if (n) state = menu ? 2 : paused ? 3 : 1;
+        for (int i = 0; i < n && !pad_hero; i++) if (is_selected(c, m[i]) && is_alive(c, m[i])) pad_hero = m[i];
+        if (!pad_hero && n) pad_hero = m[0];
         pad_state.lists = menu == 2;
+        play_frame(c, state);
         if (n && !menu && !paused) walk(c, m, n, now);
         else if (walking && n) stop(c, m, n, now);
         else forget();

@@ -248,6 +248,7 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
 }
 
 // ---------------------------------------------------------------- input
+#include "../runtime/win32/pad.h"
 typedef struct { uint8_t vk, scan, ext; } Key;
 static Key keymap[128];
 static void init_keymap(void)
@@ -331,6 +332,7 @@ static int borderless(void) { return getenv("DS_BORDERLESS") || notch_around(); 
      * shown aspect-correct (the 800x600 menus with bars at the sides). */
     uint32_t mw, mh; dsr_mode_size(&mw, &mh);
     double s = fmax(mw / self.bounds.size.width, mh / self.bounds.size.height);
+    if (fabs(e.deltaX) + fabs(e.deltaY) > 2) pad_state.hands = 0;     /* the mouse is being used, not the controller */
     rel_motion(e.deltaX * s, e.deltaY * s);
 }
 - (void)mouseMoved:(NSEvent *)e { [self moved:e]; }
@@ -348,9 +350,9 @@ static void rel_motion(double gx, double gy)
 - (void)mouseDragged:(NSEvent *)e { [self moved:e]; }
 - (void)rightMouseDragged:(NSEvent *)e { [self moved:e]; }
 - (void)otherMouseDragged:(NSEvent *)e { [self moved:e]; }
-- (void)mouseDown:(NSEvent *)e { buttons |= 1; w32_keys[1] = 0x80; post(e.clickCount == 2 ? 0x203 : 0x201, mk(), pos_lp()); }
+- (void)mouseDown:(NSEvent *)e { pad_state.hands = 0; buttons |= 1; w32_keys[1] = 0x80; post(e.clickCount == 2 ? 0x203 : 0x201, mk(), pos_lp()); }
 - (void)mouseUp:(NSEvent *)e { buttons &= ~1u; w32_keys[1] = 0; post(0x202, mk(), pos_lp()); }
-- (void)rightMouseDown:(NSEvent *)e { buttons |= 2; w32_keys[2] = 0x80; post(e.clickCount == 2 ? 0x206 : 0x204, mk(), pos_lp()); }
+- (void)rightMouseDown:(NSEvent *)e { pad_state.hands = 0; buttons |= 2; w32_keys[2] = 0x80; post(e.clickCount == 2 ? 0x206 : 0x204, mk(), pos_lp()); }
 - (void)rightMouseUp:(NSEvent *)e { buttons &= ~2u; w32_keys[2] = 0; post(0x205, mk(), pos_lp()); }
 - (void)otherMouseDown:(NSEvent *)e { buttons |= 0x10; w32_keys[4] = 0x80; post(0x207, mk(), pos_lp()); }
 - (void)otherMouseUp:(NSEvent *)e { buttons &= ~0x10u; w32_keys[4] = 0; post(0x208, mk(), pos_lp()); }

@@ -1,21 +1,22 @@
-// Game controller (included by main.m after its input functions). Everything but walking goes through the keyboard and
-// mouse paths the game already reads; walking is runtime/win32/pad.c.
+// Game controller (included by main.m after its input functions). Menus and windows are played through the keyboard and
+// mouse paths the game already reads; what happens in the world is done on the game's thread: walking (runtime/win32/pad.c),
+// fighting, spells, targets and orders (play.c), the camera (view.c).
 //
-//                in the world                            with a game window open         front end and menus
-//   left stick   walk (the selected characters);          pointer                        pointer
-//                paused: pointer
-//   right stick  pointer                                 pointer                        pointer
-//   A            left click                              left click                     left click
-//   B            Escape                                  Escape                         Escape
-//   X            health potion                           right click                    right click
-//   Y            mana potion                             mana potion
-//   LB, RB       turn the camera left, right             the same
-//   LT, RT       zoom out, in                            the same; scroll in windows with lists
-//   D-pad        left, right: previous, next character   the same
-//                up: quick weapon select, down: collect loot
-//   L3, R3       map, select the whole party             the same
-//   Menu         pause                                   pause                          Escape
-//   View         inventory                               inventory
+//                in the world                            with a game window open, paused   front end and menus
+//   left stick   walk                                     pointer                          pointer
+//   right stick  the camera: turn, and zoom or look       pointer                          pointer
+//   A            attack, talk, open, pick up              left click                       left click
+//   B            melee or ranged weapon                   Escape                           Escape
+//   X, Y         first spell, second spell                X: right click                   X: right click
+//   LB, RB       previous, next target                    turn the camera
+//   LT, RT       health potion, mana potion               zoom; scroll in windows with lists
+//   D-pad        left, right: previous, next character    the same
+//                up: the party's stance; held: orders
+//                down: collect loot
+//   L3           map                                      the same
+//   R3           next view; held: the whole party
+//   Menu         pause; held: the game's menu             the same                         Escape
+//   View         inventory                                inventory
 //
 // View and Menu act when they are let go, and not at all when they were down together: held 1.5 s, that quits (main.m
 // quick_exit_watch). The game's commands are sent as the keys the player has bound to them (Keys/current.gas, else the
@@ -24,7 +25,6 @@
 // The controller is read 250 times a second on the main thread, where the keyboard and mouse come in too, and only
 // while one is connected. DS_CONTROLLER=0 (the launch window's Controller row) turns all of it off. Test mode: the
 // script commands "stick:x,y", "rstick:x,y" (percent, y up) and "pad:buttons,frames" (PAD_* bits) stand in for one.
-#include "../runtime/win32/pad.h"
 
 static float test_lx, test_ly, test_rx, test_ry; static uint32_t test_pad; static int test_pad_used;   // written by script_tick
 static char pad_keys[1300];                            // the player's key bindings
@@ -82,18 +82,15 @@ static struct { uint8_t what, vk; } pad_down[16];       // what each button is h
 static void pad_press(int b, uint32_t bit, int state)
 {
     static const struct { uint32_t b; const char *cmd; int vk; } cmds[] = {
-        {PAD_X, "party_heal_body_with_potions", 'H'}, {PAD_Y, "party_heal_magic_with_potions", 'M'}, {PAD_LEFT, "select_last_player", 0xbc},
-        {PAD_RIGHT, "select_next_player", 0xbe}, {PAD_UP, "rotate_selected_slots", 'Q'}, {PAD_DOWN, "collect_loot", 'Z'},
-        {PAD_LS, "toggle_mini_map", 0x09}, {PAD_RS, "select_all_party_members", 'E'}, {PAD_MENU, "game_pause", 0x20}, {PAD_VIEW, "inventory", 'I'}};
+        {PAD_LT, "party_heal_body_with_potions", 'H'}, {PAD_RT, "party_heal_magic_with_potions", 'M'}, {PAD_LEFT, "select_last_player", 0xbc},
+        {PAD_RIGHT, "select_next_player", 0xbe}, {PAD_DOWN, "collect_loot", 'Z'},
+        {PAD_LS, "toggle_mini_map", 0x09}, {PAD_MENU, "game_pause", 0x20}, {PAD_VIEW, "inventory", 'I'}};
+    const uint32_t played = PAD_A | PAD_B | PAD_X | PAD_Y | PAD_LB | PAD_RB | PAD_UP | PAD_RS;   // by play.c in the world
     int vk = 0;
-    if (bit == PAD_A) {
-        if (state == 1) pad_state.clicks++;
-        pad_click(0, 1);
-        if (state == 1 && (pad_state.x || pad_state.y)) pad_click(0, 0);   /* walking: the game gives the order on letting go, and by then the camera has moved the target away */
-        else pad_down[b].what = DO_CLICK;
-        return;
-    }
-    if (bit == PAD_X && (!state || state == 2)) { pad_down[b].what = DO_RCLICK; pad_click(1, 1); return; }
+    if (state == 4 || (state == 1 && (bit & played))) { pad_state.press[b]++; return; }
+    if (bit == PAD_A) { pad_down[b].what = DO_CLICK; pad_click(0, 1); return; }
+    if (bit == PAD_X) { pad_down[b].what = DO_RCLICK; pad_click(1, 1); return; }
+    if ((bit & (PAD_LT | PAD_RT)) && state != 1) return;
     if (bit == PAD_B || (bit == PAD_MENU && !state)) vk = 0x1b;
     else if (state) for (size_t k = 0; k < sizeof cmds / sizeof *cmds; k++) if (cmds[k].b == bit) vk = pad_binding(cmds[k].cmd, cmds[k].vk);
     if (vk) { pad_down[b].what = DO_KEY; pad_down[b].vk = (uint8_t)vk; pad_key(vk, 1); }
@@ -106,7 +103,7 @@ static void pad_release(int b)
 }
 static void pad_tick(GCExtendedGamepad *g, double dt)
 {
-    float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0; uint32_t raw = 0;
+    float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0; uint32_t raw = 0; static uint32_t prev;
     if (g && NSApp.active) {
         lx = g.leftThumbstick.xAxis.value; ly = g.leftThumbstick.yAxis.value; rx = g.rightThumbstick.xAxis.value; ry = g.rightThumbstick.yAxis.value;
         lt = g.leftTrigger.value; rt = g.rightTrigger.value;
@@ -118,36 +115,47 @@ static void pad_tick(GCExtendedGamepad *g, double dt)
         lx = test_lx; ly = test_ly; rx = test_rx; ry = test_ry; raw = test_pad & 0x3fff;
         lt = test_pad & PAD_LT ? 1 : 0; rt = test_pad & PAD_RT ? 1 : 0;
     }
+    if (lt > (prev & PAD_LT ? 0.3f : 0.55f)) raw |= PAD_LT;              // a trigger is a button once it is pulled more than halfway
+    if (rt > (prev & PAD_RT ? 0.3f : 0.55f)) raw |= PAD_RT;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     int state = ts.tv_sec + ts.tv_nsec / 1e9 - pad_state.seen < 0.5 ? pad_state.in_game : 0;   // (the world stands still: a menu, a load)
 
     // buttons
-    static uint32_t prev; static int together; static double tapped[16]; double now = CACurrentMediaTime();
+    static int together; static double tapped[16], since[16]; double now = CACurrentMediaTime();
     const uint32_t both = PAD_VIEW | PAD_MENU; if ((raw & both) == both) together = 1;
-    for (int b = 0; b < 14; b++) {
+    float len = sqrtf(lx * lx + ly * ly), rlen = sqrtf(rx * rx + ry * ry);
+    if (raw || len > 0.22f || rlen > 0.22f) pad_state.hands = 1;         // (0 again when the mouse moves: main.m)
+    for (int b = 0; b < 16; b++) {
         uint32_t bit = 1u << b; int was = (prev & bit) != 0, is = (raw & bit) != 0;
+        if (is && !was) since[b] = now;
         if (bit & both) {                                               // on letting go, held down for a moment
-            if (was && !is && !together) { pad_press(b, bit, state); tapped[b] = now; }
+            int menu = bit == PAD_MENU && state && since[b] && is && !together && now - since[b] > 0.5;   // held: the game's own menu
+            if (menu) { pad_down[b].what = DO_KEY; pad_down[b].vk = 0x1b; pad_key(0x1b, 1); tapped[b] = now; since[b] = 0; }
+            else if (was && !is && !together && since[b]) { pad_press(b, bit, state); tapped[b] = now; }
             else if (pad_down[b].what && now - tapped[b] > 0.06) pad_release(b);
         } else if (is && !was) pad_press(b, bit, state);
         else if (was && !is) pad_release(b);
     }
     if (!(raw & both)) together = 0;
-    prev = raw;
+    prev = raw; pad_state.held = raw;
 
-    // the left stick walks in the world and moves the pointer elsewhere, as the right stick always does
-    float len = sqrtf(lx * lx + ly * ly);
+    // the left stick walks in the world and the right one is the camera; elsewhere both move the pointer
     if (state == 1 && len > 0.22f) { pad_state.x = lx; pad_state.y = ly; } else pad_state.x = pad_state.y = 0;
-    float sx = rx, sy = ry; if (state != 1 && len > sqrtf(rx * rx + ry * ry)) { sx = lx; sy = ly; }
+    float sx = rx, sy = ry; if (state != 1 && len > rlen) { sx = lx; sy = ly; }
     float px = pad_curve(sx), py = pad_curve(sy);
-    if (px || py) { uint32_t mw, mh; dsr_mode_size(&mw, &mh); double speed = (mh ? mh : 600) * 1.3 * dt; rel_motion(px * speed, -py * speed); }
-    if (!state) { pad_state.zoom = 0; return; }
-
-    // the camera: turning as two fingers on a trackpad do (360 points = the rotate key held for a second), zoom as the zoom keys (hooks.c);
-    // the wheel's steps are for windows with lists
+    pad_state.point_x = state == 4 ? sx : 0; pad_state.point_y = state == 4 ? sy : 0;
+    if (state != 1 && state != 4 && (px || py)) { uint32_t mw, mh; dsr_mode_size(&mw, &mh); double speed = (mh ? mh : 600) * 1.3 * dt; rel_motion(px * speed, -py * speed); }
+    if (state == 1) {                                                    // turning as two fingers on a trackpad do (360 points = the rotate key held for a second), zoom as the zoom keys (hooks.c)
+        if (px) w32_camera_turn(px * 360.0 * dt);
+        pad_state.look = pad_state.view ? py : 0;
+        pad_state.zoom = pad_state.view || fabsf(ry) < 1.3f * fabsf(rx) ? 0 : py;   // the game's own view: up and down zooms, unless it is more of a turn
+        return;
+    }
+    pad_state.look = pad_state.zoom = 0;
+    if (!state || state == 4) return;
     int turn = ((raw & PAD_RB) != 0) - ((raw & PAD_LB) != 0);
     if (turn) w32_camera_turn(turn * 360.0 * dt);
-    static double zoom; float z = (rt > 0.1f ? rt : 0) - (lt > 0.1f ? lt : 0);
+    static double zoom; float z = (rt > 0.1f ? rt : 0) - (lt > 0.1f ? lt : 0);   // the wheel's steps are for windows with lists
     int lists = state == 2 && pad_state.lists; pad_state.zoom = lists ? 0 : z; if (!lists) z = 0;
     if (!z) zoom = 0;
     for (zoom += z * dt * 12; zoom >= 1 || zoom <= -1;) { int d = zoom > 0 ? 1 : -1; zoom -= d; post(0x20a, ((uint32_t)(int16_t)(120 * d) << 16) | mk(), pos_lp()); }
