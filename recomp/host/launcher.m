@@ -1291,6 +1291,18 @@ static int mods_save_check(NSArray<NSDictionary *> *need, NSMutableSet<NSString 
     return 0;
 }
 
+/* After Play the window stays, deaf to clicks and keys, until the game's own window is on screen (main.m, window_check).
+ * Closed at once, it left whatever is behind it under the pointer: a second click on Play went to that app. */
+@interface DSWaitView : NSView @end
+@implementation DSWaitView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
+- (void)mouseDown:(NSEvent *)e { (void)e; }
+- (void)mouseUp:(NSEvent *)e { (void)e; }
+- (void)keyDown:(NSEvent *)e { (void)e; }
+@end
+static NSWindow *waiting;
+void ds_launcher_dismiss(void) { [waiting orderOut:nil]; waiting = nil; }
 int ds_launcher_run(const char *game_dir, const char *data_dir)
 {
     NSString *data = @(data_dir), *plistPath = [data stringByAppendingPathComponent:@"launcher.plist"];
@@ -1530,6 +1542,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     NSWindow *w = [[NSWindow alloc] initWithContentRect:v.frame styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
                                                 backing:NSBackingStoreBuffered defer:NO];
     w.releasedWhenClosed = NO;   /* ARC owns it: AppKit's default would release it again when the close button closes it (a crash on exit) */
+    w.restorable = NO;
     w.titlebarAppearsTransparent = YES; w.titleVisibility = NSWindowTitleHidden; w.movableByWindowBackground = YES; w.title = @"Dungeon Siege";
     w.backgroundColor = NSColor.blackColor; w.contentView = v; [w center]; [w makeFirstResponder:v];
     __block int result = 0;
@@ -1556,8 +1569,11 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
         result = 0; wm.choices = modsRow(); [v setNeedsDisplay:YES];               /* Back: the window again */
         if (autoPlay) break;
     }
-    [w orderOut:nil];
-    if (!result) return 0;
+    if (!result) { [w orderOut:nil]; return 0; }
+    if (!autoPlay) {
+        DSWaitView *cover = [[DSWaitView alloc] initWithFrame:v.bounds]; [v addSubview:cover]; [w makeFirstResponder:cover];
+        [w standardWindowButton:NSWindowCloseButton].enabled = NO; w.level = NSNormalWindowLevel; waiting = w;
+    }
     NSString *rv = res.choices[res.index][@"value"], *dv = dist.choices[dist.index][@"value"], *fv = fps.choices[fps.index][@"value"], *mv = mode.choices[mode.index][@"value"];
     NSMutableArray *seenBase = [NSMutableArray array], *seenLoa = [NSMutableArray array];
     for (NSDictionary *m in found) { if ([m[@"games"] intValue] & MOD_BASE) [seenBase addObject:m[@"id"]]; if ([m[@"games"] intValue] & MOD_LOA) [seenLoa addObject:m[@"id"]]; }

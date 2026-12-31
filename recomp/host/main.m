@@ -400,6 +400,28 @@ static void capture(int on)
  * notch a full-screen window sits below the camera housing, so the screen size given to the game leaves that band out. */
 static void enter_fullscreen(void) { if (win && !(win.styleMask & NSWindowStyleMaskFullScreen)) [win toggleFullScreen:nil]; }
 static void leave_fullscreen(void) { if (win && (win.styleMask & NSWindowStyleMaskFullScreen)) [win toggleFullScreen:nil]; }
+/* The launch window goes once the window server has the game's window on screen (launcher.m says why it stays). */
+static int window_shown;                                              /* main thread */
+void ds_launcher_dismiss(void);
+static int on_screen(void)
+{
+    if (!win || win.windowNumber <= 0) return 0;
+    NSArray *l = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, (CGWindowID)win.windowNumber));
+    return [[l.firstObject objectForKey:(id)kCGWindowIsOnscreen] boolValue];
+}
+static void window_check(void)
+{
+    static int pending;
+    if (test_mode || window_shown || pending || !win.visible) return;
+    if (!on_screen()) {
+        pending = 1;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ pending = 0; window_check(); });
+        return;
+    }
+    window_shown = 1; ds_launcher_dismiss();
+    if (NSApp.active) { [win makeKeyWindow]; capture(1); }
+    if (!borderless()) enter_fullscreen();
+}
 static void window_created(uint32_t hwnd, int x, int y, int w, int h, uint32_t style)
 {
     (void)x; (void)y; (void)w; (void)h; (void)style;
@@ -411,6 +433,7 @@ static void window_created(uint32_t hwnd, int x, int y, int w, int h, uint32_t s
         if (test_mode) { f = NSMakeRect(80, 80, 960, 620); sm = NSWindowStyleMaskTitled | NSWindowStyleMaskMiniaturizable; }
         win = [[GameWindow alloc] initWithContentRect:f styleMask:sm backing:NSBackingStoreBuffered defer:NO];
         win.releasedWhenClosed = NO;   /* ARC owns it (AppKit's default releases a closed window once more) */
+        win.restorable = NO;
         f.origin = NSZeroPoint;
         win.title = @"Dungeon Siege"; win.backgroundColor = NSColor.blackColor; win.acceptsMouseMovedEvents = YES;
         GameView *v = [[GameView alloc] initWithFrame:f]; v.wantsLayer = YES;
@@ -428,12 +451,12 @@ static void window_changed(uint32_t hwnd, int x, int y, int w, int h, int visibl
         if (visible && !win.visible) {
             if (test_mode) [win orderBack:nil];
             else {
-                [win makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; capture(1);
+                [win makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; window_shown = 0;
                 if (borderless()) {   /* a screen-sized window, the Dock and menu bar hidden: around the notch, or DS_BORDERLESS */
                     [NSApp setPresentationOptions:NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar];
                     [win setFrame:(win.screen ?: NSScreen.mainScreen).frame display:YES];
                 }
-                else enter_fullscreen();
+                window_check();                                       /* (then full screen, and the mouse) */
             }
         }
         else if (!visible && win.visible) { leave_fullscreen(); [win orderOut:nil]; capture(0); }
@@ -519,7 +542,7 @@ static void type_text(NSString *text)
 
 @interface AppDelegate : NSObject <NSApplicationDelegate> @end
 @implementation AppDelegate
-- (void)applicationDidBecomeActive:(NSNotification *)n { (void)n; if (test_mode) return; if (win.visible) capture(1); post(0x1c, 1, 0); }
+- (void)applicationDidBecomeActive:(NSNotification *)n { (void)n; if (test_mode) return; if (window_shown && win.visible) capture(1); post(0x1c, 1, 0); }
 - (void)applicationDidResignActive:(NSNotification *)n { (void)n; if (test_mode) return; capture(0); post(0x1c, 0, 0); }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)s { (void)s; return NSTerminateNow; }
 @end
@@ -700,6 +723,10 @@ static void already_running(const char *data)
 int main(int argc, char **argv)
 {
     @autoreleasepool {
+        /* No window restoring: with state saved from an earlier session, macOS holds an app's new windows back until it has
+         * reopened the old ones, and after the launch window's modal session it never does so by itself. The game then ran
+         * unseen until a click on its Dock icon (which sends the reopen event). Read before NSApplication is made. */
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{@"ApplePersistenceIgnoreState": @YES, @"ApplePersistenceIgnoreStateQuietly": @YES}];
         const char *exe = 0, *game = 0, *data = 0;
         for (int k = 1; k + 1 < argc; k += 2) {
             if (!strcmp(argv[k], "--exe")) exe = argv[k + 1];
