@@ -249,8 +249,8 @@ void play_drawn(Ctx *c)                                              /* and at t
  * (SiegeEngine +0x280); ours calls it, and then again for each of our own colours, with our own list of characters. */
 #define RINGS 0x47a1f4u
 #define RINGS_AT 0x280u
-static const uint32_t colours[PLAYERS] = {0xffd41c1cu, 0xff3c9cffu, 0xffffa01eu, 0xffc060ffu};   /* the first player's targets are red; the others' are as the ring under their own character */
-#define PICKED 0xffffffffu
+static const uint32_t colours[PLAYERS] = {0xffc01c1cu, 0xff2870c8u, 0xffc87818u, 0xff9040c0u};   /* the first player's targets are red; the others' are as the ring under their own character. As deep as the game's own (its green is 14b214) */
+#define PICKED 0xffdcd2b4u                                            /* the light stone of the game's frames */
 static uint32_t list_of(uint32_t *at, const uint32_t *v, int n)      /* a guest copy, with room to spare; where it ends */
 {
     if (!*at) *at = heap_alloc(w32_process_heap, 8, 4 * 64); for (int i = 0; i < n; i++) rt_w32(G_MEM, *at + 4 * (uint32_t)i, v[i]);
@@ -286,7 +286,7 @@ static void hook_rings(void)
 {
     static uint32_t ours; uint32_t eng = ENGINE(); if (!eng || rt_r32(G_MEM, eng + RINGS_AT) != RINGS) return;
     if (!ours) ours = w32_thunk_register("play!rings", rings);
-    if (ours) { rt_w32(G_MEM, eng + RINGS_AT, ours); LOG("rings are ours\n"); }
+    if (ours) { rt_w32(G_MEM, eng + RINGS_AT, ours); uint32_t g = rt_r32(G_MEM, 0x7a0608u); LOG("rings are ours; the game's: item %08x, enemy %08x, other %08x, party %08x, played %08x\n", rt_r32(G_MEM, g + 0xdc), rt_r32(G_MEM, g + 0xe0), rt_r32(G_MEM, g + 0xe4), rt_r32(G_MEM, g + 0xe8), rt_r32(G_MEM, g + 0xec)); }
 }
 
 /* ---------------------------------------------------------------- what the buttons do */

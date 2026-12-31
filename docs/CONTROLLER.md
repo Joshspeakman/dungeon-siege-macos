@@ -18,7 +18,7 @@ names below are the Xbox ones.
 | LB held | The right stick moves the pointer instead of the camera. A is the left click, X the right click |
 | D-pad left, right | Play the previous, next party member |
 | D-pad down | Collect Loot |
-| D-pad up | Next stance for the companions. Held: the orders wheel |
+| D-pad up | Next stance for the companions. Held: the orders panel |
 | Right stick pressed | Next view: the game's, over the shoulder, first person. Held: selects the whole party |
 | Left stick pressed | Map |
 | Menu | Pause. Held: the game's menu |
@@ -71,7 +71,7 @@ D-pad up goes through three stances for the companions:
 On Hold they stay where they are until they get another stance. These are the game's own orders, so the panel at the
 lower right shows them too.
 
-The orders wheel (D-pad up held) has all ten orders: three for movement, three for attack, and which enemy to pick
+The orders panel (D-pad up held) has all ten orders: three for movement, three for attack, and which enemy to pick
 (closest, farthest, weakest, strongest). The game is paused while it is open, except in multiplayer. Point a stick at an
 order and press A. D-pad left and right choose between everybody and one companion. B closes it.
 
@@ -87,7 +87,8 @@ as many places as the party has characters. It works in a single-player game and
 
 Every player has the buttons above for their own character: walking, targets, aiming, spells, weapons, talking and picking
 up. The first player's character has the green ring. The second player's ring is blue, the third's orange and the fourth's
-purple, and the rings of their targets have the same color. The names of the targets are side by side at the top.
+purple, and the rings of their targets have the same color. The names of the targets are side by side at the top, each
+with a lamp in the player's color.
 
 - LT and RT are for the player's own character. The first player's are also for the companions nobody plays.
 - Companions nobody plays are shared out: each guards one of the players.
@@ -133,7 +134,8 @@ another order while walking, the walk waits until that is done or the stick is t
   characters swapped for the length of the call.
 - `recomp/runtime/win32/view.c` has the two views and the shared one. Right before a frame is drawn the game's camera is put in our
   place, and it is put back as soon as the frame is drawn, before the game does anything else.
-- `recomp/host/pad_hud.h` draws the name, the messages and the orders wheel over the game.
+- `recomp/host/pad_hud.h` draws the names, the messages and the orders panel over the game. They are put together from the
+  game's own frames, buttons, lamps, life bar and letters, read from its `Objects.dsres`, at the size of its own windows.
 - `recomp/runtime/win32/pad.c` does the walking, once a frame at `WorldTime::Update`. The game only knows "move to a
   place", so while the stick is held each character is ordered to a place up to 4.5 m ahead (`GoMind::RSMove`, the order a
   click on the ground gives), and letting go gives the game's Stop (`GoMind::RSStop`). For the leader the ground ahead is

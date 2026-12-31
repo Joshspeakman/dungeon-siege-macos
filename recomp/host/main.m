@@ -812,6 +812,7 @@ int main(int argc, char **argv)
         snprintf(dsr_snapshot_path, sizeof dsr_snapshot_path, "%s/dsr_snapshot.bin", bin.UTF8String);
         char drive_c[1024], overlay[1024];
         snprintf(drive_c, sizeof drive_c, "%s/drive_c", data); snprintf(overlay, sizeof overlay, "%s/game", data);
+        snprintf(pad_game, sizeof pad_game, "%s", game);
         mkdir(data, 0755); mkdir(drive_c, 0755); mkdir(overlay, 0755);
         NSRect sf = NSScreen.mainScreen.frame; w32_screen_w = (int)sf.size.width; w32_screen_h = (int)sf.size.height;
         w32_screen_scale = NSScreen.mainScreen.backingScaleFactor;
