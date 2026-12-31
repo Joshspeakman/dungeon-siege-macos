@@ -15,7 +15,8 @@
 #include "view.h"
 
 volatile PadState pad_state;
-void play_frame(Ctx *c, int state);                                 /* play.c */
+int play_frame(Ctx *c, int state, uint32_t *m, int n);               /* play.c */
+void play_left(void);
 uint32_t pad_hero;                                                  /* the one being played, as of this frame */
 
 struct GoEnums en;
@@ -29,7 +30,7 @@ int enums(Ctx *c)
     LOG("alive %u, clear %u, human %u, move %u (%s)\n", en.alive, en.clear, en.human, en.move, en.ok ? "found" : "missing: no walking");
     return en.ok;
 }
-static int camera_forward(Ctx *c, V3 *fwd)                         /* the camera's direction along the ground */
+int camera_forward(Ctx *c, V3 *fwd)                         /* the camera's direction along the ground */
 {
     if (view_heading(c, fwd)) return 1;
     uint32_t eng = ENGINE(); if (!eng) return 0;
@@ -486,8 +487,8 @@ static void frame(Ctx *c)
         for (int i = 0; i < n && !pad_hero; i++) if (is_selected(c, m[i]) && is_alive(c, m[i])) pad_hero = m[i];
         if (!pad_hero && n) pad_hero = m[0];
         pad_state.lists = menu == 2;
-        play_frame(c, state);
-        if (n && !menu && !paused) walk(c, m, n, now);
+        state = play_frame(c, state, m, n);
+        if (state == 1) walk(c, m, n, now);
         else if (walking && n) stop(c, m, n, now);
         else forget();
         for (int i = nstrides; i-- > 0;) { int k = 0; while (k < n && m[k] != strides[i].go) k++; if (k == n) strides[i] = strides[--nstrides]; }   /* left the party: its Go may be gone */
@@ -502,7 +503,7 @@ static void frame(Ctx *c)
                 int sel = 0; for (int i = 0; i < n; i++) sel += is_selected(c, m[i]);
                 LOG("party of %d, %d selected; first at %.2f %.2f %.2f, camera forward %.2f %.2f, job %u%s\n", n, sel, w.x, w.y, w.z, f.x, f.z, front_job(c, GO_MIND(m[0])), paused ? ", paused" : ""); }
         }
-    } else forget();
+    } else { forget(); play_left(); }
     if (pad_state.in_game != state) { pad_state.in_game = state; LOG("state %d (world state %u)\n", state, ws); }
     pad_state.seen = now;
 }

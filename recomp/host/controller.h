@@ -147,11 +147,12 @@ static void pad_tick(GCExtendedGamepad *g, double dt)
     if (state != 1 && state != 4 && (px || py)) { uint32_t mw, mh; dsr_mode_size(&mw, &mh); double speed = (mh ? mh : 600) * 1.3 * dt; rel_motion(px * speed, -py * speed); }
     if (state == 1) {                                                    // turning as two fingers on a trackpad do (360 points = the rotate key held for a second), zoom as the zoom keys (hooks.c)
         if (px) w32_camera_turn(px * 360.0 * dt);
+        pad_state.turn = px;
         pad_state.look = pad_state.view ? py : 0;
         pad_state.zoom = pad_state.view || fabsf(ry) < 1.3f * fabsf(rx) ? 0 : py;   // the game's own view: up and down zooms, unless it is more of a turn
         return;
     }
-    pad_state.look = pad_state.zoom = 0;
+    pad_state.look = pad_state.zoom = pad_state.turn = 0;
     if (!state || state == 4) return;
     int turn = ((raw & PAD_RB) != 0) - ((raw & PAD_LB) != 0);
     if (turn) w32_camera_turn(turn * 360.0 * dt);

@@ -12,6 +12,7 @@ typedef struct {
     float x, y;             /* host: the walking stick, -1..1, y up; 0 while it moves the pointer */
     float zoom;             /* host: the right stick up and down in the game's own view, -1 (out) .. 1 (in); hooks.c camera_zoom */
     float look;             /* host: the same in the other two views: -1 (down) .. 1 (up); view.c */
+    float turn;             /* host: the right stick to the side in the world: the player turns the camera (it goes through w32_camera_turn) */
     float point_x, point_y; /* host: either stick while the orders are open */
     uint32_t press[16];     /* host: how often each button (bit k of PAD_*) has gone down in the world or with the orders open */
     uint32_t held;          /* host: the buttons that are down */
@@ -21,4 +22,20 @@ typedef struct {
     double seen;            /* game: when in_game was last written (CLOCK_MONOTONIC seconds) */
 } PadState;
 extern volatile PadState pad_state;
+/* What the host draws over the game for the controller (host/pad_hud.h), written on the game's thread (play.c) */
+enum { ORDERS = 10 };       /* three ways to move, three to fight, four to pick a target; clockwise from the upper left */
+typedef struct {
+    uint32_t seq;           /* one more after every change of what follows */
+    char say[96];           /* a short message, shown until say_until (CLOCK_MONOTONIC seconds) */
+    double say_until;
+    char target[64];        /* whom or what the hero is about to go for, "": nobody */
+    int foe;                /* it is an enemy; */
+    float life;             /* how much life it has left, 0..1 */
+    int orders;             /* the orders are open */
+    int at;                 /* the one the stick points at, -1: none */
+    uint32_t set;           /* the ones that are in force (bit k) */
+    char who[48];           /* whom they are for */
+    int many;               /* there is a choice of whom */
+} PadHud;
+extern volatile PadHud pad_hud;
 #endif

@@ -144,6 +144,8 @@ static void post(uint32_t msg, uint32_t wp, uint32_t lp);
 static void rel_motion(double gx, double gy);   /* relative motion in game pixels, the real-input path */
 static uint32_t pos_lp(void);
 static void script_pad(const char *kind, int x, int y, uint32_t age);   /* controller.h's scripted controller */
+static void script_hud(const char *path);
+static void script_hands_off(void);
 static void parse_script(void)
 {
     const char *e = getenv("DS_SCRIPT"); if (!e) return;
@@ -154,7 +156,7 @@ static void parse_script(void)
         if (tok[0] == '@') a->frame = 0xffffffffu;
         if (ok >= 2) {
             snprintf(a->kind, sizeof a->kind, "%s", kind);
-            if (!strcmp(kind, "shot") || !strcmp(kind, "type") || !strcmp(kind, "peek")) snprintf(a->path, sizeof a->path, "%s", rest); else sscanf(rest, "%d,%d", &a->x, &a->y);
+            if (!strcmp(kind, "shot") || !strcmp(kind, "hud") || !strcmp(kind, "type") || !strcmp(kind, "peek")) snprintf(a->path, sizeof a->path, "%s", rest); else sscanf(rest, "%d,%d", &a->x, &a->y);
             nacts++;
         }
         tok = strtok_r(0, ";", &save);
@@ -196,7 +198,7 @@ static void cmdfile_poll(uint32_t fno)
         Act *a = &acts[nacts]; char kind[8] = "", rest[600] = "";
         if (sscanf(line, "%7[a-z]:%599[^\n]", kind, rest) < 1 || !kind[0]) continue;
         memset(a, 0, sizeof *a); a->frame = fno + 1; snprintf(a->kind, sizeof a->kind, "%s", kind);
-        if (!strcmp(kind, "shot") || !strcmp(kind, "type") || !strcmp(kind, "peek")) snprintf(a->path, sizeof a->path, "%s", rest); else sscanf(rest, "%d,%d", &a->x, &a->y);
+        if (!strcmp(kind, "shot") || !strcmp(kind, "hud") || !strcmp(kind, "type") || !strcmp(kind, "peek")) snprintf(a->path, sizeof a->path, "%s", rest); else sscanf(rest, "%d,%d", &a->x, &a->y);
         nacts++; fprintf(stderr, "DungeonSiegeNative: command %s\n", line);
     }
     fclose(f);
@@ -219,7 +221,7 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
             if (fno == a->frame) { mot_home = 8; mot_dx = a->x; mot_dy = a->y; }
             if (fno == a->frame + 20) post(0x201, 1, 0);
         } else if (!strcmp(a->kind, "move") && fno == a->frame) { mot_home = 8; mot_dx = a->x; mot_dy = a->y; }
-        else if (!strcmp(a->kind, "rel") && fno >= a->frame && fno < a->frame + 60) rel_motion(a->x / 60.0, a->y / 60.0);   /* x,y over 60 frames, like a trackpad swipe */
+        else if (!strcmp(a->kind, "rel") && fno >= a->frame && fno < a->frame + 60) { script_hands_off(); rel_motion(a->x / 60.0, a->y / 60.0); }   /* x,y over 60 frames, like a trackpad swipe */
         else if (!strcmp(a->kind, "key")) {
             if (fno == a->frame) { w32_keys[a->x & 0xff] = 0x80; post(0x100, (uint32_t)a->x, 1); }
             if (fno == a->frame + 3) { w32_keys[a->x & 0xff] = 0; post(0x101, (uint32_t)a->x, 0xc0000001u); }
@@ -227,6 +229,7 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
             if (fno == a->frame) { w32_keys[a->x & 0xff] = 0x80; post(0x100, (uint32_t)a->x, 1); }
             if (fno == a->frame + (uint32_t)a->y) { w32_keys[a->x & 0xff] = 0; post(0x101, (uint32_t)a->x, 0xc0000001u); }
         } else if (!strcmp(a->kind, "shot") && fno == a->frame) shot = a->path;
+        else if (!strcmp(a->kind, "hud") && fno == a->frame) script_hud(a->path);
         else if (!strcmp(a->kind, "stick") || !strcmp(a->kind, "rstick") || !strcmp(a->kind, "pad")) { if (fno >= a->frame) script_pad(a->kind, a->x, a->y, fno - a->frame); }
         else if (!strcmp(a->kind, "lag") && fno == a->frame) { void dp8_set_lag(int, int); dp8_set_lag(a->x, a->y); fprintf(stderr, "DungeonSiegeNative: lag %d ms, jitter %d ms\n", a->x, a->y); }
         else if (!strcmp(a->kind, "peek") && fno == a->frame) {
@@ -391,6 +394,9 @@ static void rel_motion(double gx, double gy)
 @end
 
 #include "controller.h"
+#include "pad_hud.h"
+static void script_hands_off(void) { pad_state.hands = 0; }
+static void script_hud(const char *path) { NSString *p = @(path); dispatch_async(dispatch_get_main_queue(), ^{ hud_shot(win.contentView, p.UTF8String); }); }
 /* stick:x,y and rstick:x,y in percent, held until the next one; pad:buttons,frames */
 static void script_pad(const char *kind, int x, int y, uint32_t age)
 {
@@ -455,7 +461,7 @@ static void window_created(uint32_t hwnd, int x, int y, int w, int h, uint32_t s
         f.origin = NSZeroPoint;
         win.title = @"Dungeon Siege"; win.backgroundColor = NSColor.blackColor; win.acceptsMouseMovedEvents = YES;
         GameView *v = [[GameView alloc] initWithFrame:f]; v.wantsLayer = YES;
-        win.contentView = v; [win makeFirstResponder:v];
+        win.contentView = v; [win makeFirstResponder:v]; if (controller_on()) hud_start(v);
         win.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
         [win setLevel:NSNormalWindowLevel];
     });

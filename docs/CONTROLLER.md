@@ -4,39 +4,97 @@ Any controller macOS supports (Xbox, PlayStation, Switch Pro, MFi) plays the ord
 party and saves are the same as with the mouse. Turn it off with the launch window's **Options: Controller**. The
 names below are the Xbox ones.
 
-| | In the world | With a game window open (inventory, shop, options) | Front-end menus |
-|---|---|---|---|
-| Left stick | Walks the selected characters, relative to the camera; while the game is paused, the pointer | Pointer | Pointer |
-| Right stick | Pointer | Pointer | Pointer |
-| A | Left click: attack, talk, pick up | Left click | Left click |
-| B | Escape (the game's menu) | Escape | Escape |
-| X | Drink Health Potion | Right click | Right click |
-| Y | Drink Mana Potion | Drink Mana Potion | |
-| LB, RB | Turn the camera | Turn the camera | |
-| LT, RT | Zoom out, in | Zoom out, in; scroll in the journal, load, save and options windows | |
-| D-pad left, right | Previous, next party member | the same | |
-| D-pad up | Quick Weapon Select | the same | |
-| D-pad down | Collect Loot | the same | |
-| Left stick pressed | Map | the same | |
-| Right stick pressed | Select the whole party | the same | |
-| Menu | Pause | Pause | Escape |
-| View | Inventory | Inventory | |
-| View and Menu held for 1.5 s | Quit the game | the same | the same |
+## In the world
 
-The mouse, trackpad and keyboard work at the same time. The buttons follow the game's own key settings (Options > Input):
-Inventory moved to another key is still on View. A command with no key, or only one with Ctrl, Alt or Shift, does nothing
-on the controller.
+| Button | What it does |
+|---|---|
+| Left stick | Walks the hero, relative to the camera |
+| Right stick | Turns the camera; up and down zooms, or looks up and down in the two closer views |
+| A | Attacks the marked enemy. With no enemy near: talks to, opens, uses, breaks or picks up what is ahead. Held, it goes on to the next enemy |
+| X, Y | Cast the spell in the first, second spell slot. Held, it casts again |
+| B | Swaps the melee and the ranged weapon |
+| LT, RT | Drink Health Potion, Drink Mana Potion |
+| LB, RB | Pick the enemy to the left, to the right |
+| D-pad left, right | Play the previous, next party member |
+| D-pad down | Collect Loot |
+| D-pad up | Next stance for the companions. Held: the orders wheel |
+| Right stick pressed | Next view: the game's, over the shoulder, first person. Held: selects the whole party |
+| Left stick pressed | Map |
+| Menu | Pause. Held: the game's menu |
+| View | Inventory |
+| View and Menu held for 1.5 s | Quit the game |
 
-Every selected character walks: the first one leads and the others keep beside and behind it. The leader walks exactly
-where the stick points, at the game's walking speed, and stops when the stick is let go. Where the way is blocked it
-slides along the wall or rail, and it stops when the stick points straight at one. Attack, talk or pick up with A while walking, and the walk waits until that is
-done or the stick is turned well away.
+The nearest enemy ahead of the hero is the target. It has a red mark on the ground, and its name and health are at the
+top of the screen. Things and people have a mark too, with what A does. An enemy picked with LB or RB stays the target
+until it is dead or far away.
+
+A spell for enemies goes to the target. A healing or helping spell goes to the party member with the least health.
+
+## With a window open, paused, or in the menus
+
+| Button | What it does |
+|---|---|
+| Either stick | Moves the pointer |
+| A, X | Left click, right click |
+| B | Escape: closes the window |
+| LT, RT | Zoom out, in; scroll in the journal, load, save and options windows |
+| LB, RB | Turn the camera |
+
+D-pad left, right and down, left stick pressed, Menu and View do the same as in the world. In the front-end menus Menu is
+Escape.
+
+## The party
+
+One hero is played and the others guard them: they follow, and fight by their orders. D-pad left and right change
+who is played. The hero being played does only what it is told, and defends itself against enemies in reach.
+
+D-pad up goes through three stances for the companions:
+
+| Stance | Movement | Attack |
+|---|---|---|
+| Defend | Engage | Defend |
+| Attack | Move Freely | Fight Freely |
+| Hold | Hold Ground | Hold Fire |
+
+On Hold they stay where they are until they get another stance. These are the game's own orders, so the panel at the
+lower right shows them too.
+
+The orders wheel (D-pad up held) has all ten orders: three for movement, three for attack, and which enemy to pick
+(closest, farthest, weakest, strongest). The game is paused while it is open, except in multiplayer. Point a stick at an
+order and press A. D-pad left and right choose between everybody and one companion. B closes it.
+
+## The views
+
+Over the shoulder the camera stays behind the hero, and comes closer where a wall is in the way. In first person the hero
+isn't drawn, and there are no hands or weapons to see. In both, the camera turns to an enemy when it is attacked, unless
+the hero walks or the right stick is used. The view changes only the picture. A save made in any view is an ordinary save.
+
+The game was made to be seen from above. In the two closer views fog stands in for the sky, some buildings have no
+ceiling, textures are coarse up close, and plants can fill the picture.
+
+## Good to know
+
+The mouse, trackpad and keyboard work at the same time, and moving the mouse brings the pointer back. The buttons follow
+the game's own key settings (Options > Input): Inventory moved to another key is still on View. A command with no key, or
+only one with Ctrl, Alt or Shift, does nothing on the controller.
+
+With the whole party selected, every character walks: the first one leads and the others keep beside and behind it. The
+leader walks exactly where the stick points, at the game's walking speed, and stops when the stick is let go. Where the
+way is blocked it slides along the wall or rail, and it stops when the stick points straight at one. After an attack or
+another order while walking, the walk waits until that is done or the stick is turned well away.
 
 ## How it works
 
-- `recomp/host/controller.h` reads the controller 250 times a second while one is connected, and sends the game key and
-  mouse messages through the same functions the keyboard and mouse use. The keys come from the game's
-  `Keys/current.gas`, or from the defaults in its `config/input_bindings.gas` when that file doesn't exist.
+- `recomp/host/controller.h` reads the controller 250 times a second while one is connected. In menus and windows it
+  sends the game key and mouse messages through the same functions the keyboard and mouse use. The keys come from the
+  game's `Keys/current.gas`, or from the defaults in its `config/input_bindings.gas` when that file doesn't exist.
+- `recomp/runtime/win32/play.c` has the target, the attacks and spells, the companions and their orders. It gives the
+  orders a click gives (`UICommands`), the game's cast command, `GoMind::RSGuard` for the companions and
+  `RSSetMovementOrders`, `RSSetCombatOrders` and `RSSetFocusOrders` for the stances. While a frame is drawn the target
+  is on the game's list of what is under the pointer, so that the game draws its own marks.
+- `recomp/runtime/win32/view.c` has the two views. Right before a frame is drawn the game's camera is put in our
+  place, and it is put back as soon as the frame is drawn, before the game does anything else.
+- `recomp/host/pad_hud.h` draws the name, the messages and the orders wheel over the game.
 - `recomp/runtime/win32/pad.c` does the walking, once a frame at `WorldTime::Update`. The game only knows "move to a
   place", so while the stick is held each character is ordered to a place up to 4.5 m ahead (`GoMind::RSMove`, the order a
   click on the ground gives), and letting go gives the game's Stop (`GoMind::RSStop`). For the leader the ground ahead is
@@ -47,7 +105,7 @@ done or the stick is turned well away.
   is worked out here each frame, from the stick and the engine's speed for that character, and the engine's plan follows
   close behind it (`GoFollower::Update`). The companions walk the engine's plan at an even speed. Around a new order the
   plan's speed can be anything up to three times the character's own, so the walk and the legs go by the character's own.
-- The triggers set the zoom speed in `recomp/runtime/win32/hooks.c`, in place of the zoom keys, eased in and out.
+- The right stick sets the zoom speed in `recomp/runtime/win32/hooks.c`, in place of the zoom keys, eased in and out.
 - `recomp/runtime/win32/camera.c` steadies the camera, with the mouse too. The game averages the camera's last 20 places
   and notes one every 1/60 s, which at 60 or 120 frames a second falls unevenly; here they are noted every frame.
   The game also moves the camera by the party's place of the frame before. With frames of unequal length the characters

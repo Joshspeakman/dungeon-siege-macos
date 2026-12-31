@@ -3,8 +3,8 @@
  *
  * The game's own camera (UICamera, CameraAgent, the averages of camera.c) goes on running underneath and knows nothing of
  * them. Its last step before a frame is drawn is a virtual call (0x648dbf, vtable slot 0x7244b0); right after that the
- * camera (SiegeCamera, [SiegeEngine+0x3c]) is given our place with the engine's own setter, and at the start of the next
- * frame, before anything asks it, the game's place again. So going back to the game's view is a glide to a camera that is
+ * camera (SiegeCamera, [SiegeEngine+0x3c]) is given our place with the engine's own setter, and as soon as the
+ * frame is drawn, before anything else asks it, the game's place again. So going back to the game's view is a glide to a camera that is
  * already there, and it is turned along meanwhile (hooks.c camera_turn turns both).
  *
  * The place is worked out from where the hero stands now, after this frame's step: the hero stays put on the screen and the
@@ -15,6 +15,7 @@
  * With no controller connected none of this runs. */
 #include "view.h"
 
+void play_draw(Ctx *c), play_drawn(Ctx *c);                          /* play.c */
 #define BEFORE_DRAW 0x648dbfu
 #define BEFORE_DRAW_AT 0x7244b0u
 #define SET_CAMERA 0x6617a2u                                         /* SiegeCamera: (place, target), both SiegePos */
@@ -22,6 +23,7 @@
 #define NO_NODE() rt_r32(G_MEM, 0x7a687cu)
 #define GLIDE 0.45
 
+int vm_committed(uint32_t addr, uint32_t size);                      /* vm.c */
 extern uint32_t pad_hero;                                            /* pad.c: the one being played, as of this frame; 0: nobody */
 typedef struct { float x, y, z; uint32_t node; } Place;              /* a SiegePos */
 typedef struct { V3 at, dir; float far; } Shot;                      /* a camera: its place, where it looks (in the world's frame) and how far away that is. What stands between the two the game fades out */
@@ -34,7 +36,7 @@ static float pitch, eyes, step, out, turned;                         /* step: ho
 static Place foot;                                                   /* where the hero stood last frame */
 static double glide_at, last_t; static float from_far, drawn_far; static Place from[3];   /* a glide's start: camera, a point 1 m ahead of it, and the hero then */
 static Place drawn[2];                                               /* the camera of the last frame that was drawn, and a point 1 m ahead */
-static Place kept[2]; static uint32_t kept_cam, hidden;              /* the game's own place, to be put back; the hero (its GoAspect) that isn't drawn */
+static Place kept[2]; static uint32_t kept_cam, hidden;              /* the game's own place, to be put back; the hero (its goid) that isn't drawn */
 
 static V3 of(Ctx *c, const Place *p) { return world_of(c, p->node, p->x, p->y, p->z); }
 static uint32_t ref_node(void) { uint32_t eng = ENGINE(), p = eng ? rt_r32(G_MEM, eng + 0x38) : 0, n = p ? rt_r32(G_MEM, p) : 0; return n == NO_NODE() ? 0 : n; }
@@ -119,9 +121,13 @@ static void grow(Ctx *c)
         uint32_t at = rt_r32(G_MEM, l + 8) + 0xd8; grown[ngrown].at = at; grown[ngrown++].was = rt_rf32(G_MEM, at); rt_wf32(G_MEM, at, rt_rf32(G_MEM, at) + TALL);
     }
 }
-static void shrink(void)
+static void shrink(void)                                             /* (a game may have been loaded since: then that ground is gone, and maybe the memory it was in) */
 {
-    for (int i = 0; i < ngrown; i++) if (rt_rf32(G_MEM, grown[i].at) == grown[i].was + TALL) rt_wf32(G_MEM, grown[i].at, grown[i].was);
+    uint32_t page = 1; int there = 0;
+    for (int i = 0; i < ngrown; i++) {
+        uint32_t at = grown[i].at; if (at >> 12 != page) { page = at >> 12; there = vm_committed(at, 4); }
+        if (there && rt_rf32(G_MEM, at) == grown[i].was + TALL) rt_wf32(G_MEM, at, grown[i].was);
+    }
     ngrown = 0;
 }
 static void shoot(Ctx *c)
@@ -153,30 +159,41 @@ static void shoot(Ctx *c)
     drawn[0] = place(s.at, ref); drawn[1] = place(mad(s.at, s.dir, 1), ref); drawn_far = s.far;
     Place at[2] = {drawn[0], place(mad(s.at, s.dir, s.far), ref)}; set_camera(c, cam, at); grow(c); kept_cam = cam; was_on = 1;
     V3 near = sub(s.at, mad(h, (V3){0, 1, 0}, eyes)); uint32_t as = go_comp(hero, "?GetAspect@Go@@QAEPAVGoAspect@@XZ");
-    if (as && dot(near, near) < 0.5f * eyes * 0.5f * eyes && !(rt_r32(G_MEM, as + 0x30) & 0x10)) { rt_w32(G_MEM, as + 0x30, rt_r32(G_MEM, as + 0x30) | 0x10); hidden = as; }
+    if (as && dot(near, near) < 0.5f * eyes * 0.5f * eyes && !(rt_r32(G_MEM, as + 0x30) & 0x10)) { rt_w32(G_MEM, as + 0x30, rt_r32(G_MEM, as + 0x30) | 0x10); hidden = rt_r32(G_MEM, hero + 0x4c); }
     if (logging()) {
-        static double said; static int n; n++;
+        static double said; static int n; static float most; n++; { V3 a = game.dir; a.y = 0; a = unit(a); float o = fabsf(atan2f(f.x * a.z - f.z * a.x, dot2(f, a))) * 57.29578f; if (o > most) most = o; }
         if (now - said > 1) {
-            uint32_t r = rt_r32(G_MEM, eng + 0x44); V3 gf = game.dir; gf.y = 0; gf = unit(gf);
-            LOG("view %d: at %.2f %.2f %.2f, looks %.2f %.2f %.2f, out %.2f, eyes %.2f, near %.2f far %.1f, field %.2f rad, off the game's way by %.1f degrees, %d pieces of ground, %d frames\n", view, s.at.x, s.at.y, s.at.z, s.dir.x, s.dir.y, s.dir.z, out, eyes,
-                rt_rf32(G_MEM, r + 0xe8c), (float)ext_thiscall_f(c, 0x652f96u, r, 0, 0), rt_rf32(G_MEM, cam + 0x124), atan2f(f.x * gf.z - f.z * gf.x, dot2(f, gf)) * 57.29578f, ngrown, n); said = now; n = 0;
+            uint32_t r = rt_r32(G_MEM, eng + 0x44);
+            LOG("view %d: at %.2f %.2f %.2f, looks %.2f %.2f %.2f, out %.2f, eyes %.2f, near %.2f far %.1f, field %.2f rad, off the game's way by at most %.1f degrees, %d pieces of ground, %d frames\n", view, s.at.x, s.at.y, s.at.z, s.dir.x, s.dir.y, s.dir.z, out, eyes,
+                rt_rf32(G_MEM, r + 0xe8c), (float)ext_thiscall_f(c, 0x652f96u, r, 0, 0), rt_rf32(G_MEM, cam + 0x124), most, ngrown, n); said = now; n = 0; most = 0;
         }
     }
 }
+static Ctx *shot_by;                                                 /* the thread that changed something for the frame it draws */
 static void before_draw(Ctx *c)                                      /* the last thing before a frame is drawn (thiscall, a float) */
 {
     uint32_t self = c->ecx, a = ARG(0); ext_thiscall(c, BEFORE_DRAW, self, 1, &a);
-    uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top; shoot(c); c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top;
+    uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top; view_drawn(c); shot_by = c; shoot(c); play_draw(c); c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top;
     c->esp += 8;
 }
-/* at the start of a frame, before the game or camera.c ask the camera anything: its own place again */
+/* The frame is drawn: everything that was only for the picture is put back, the camera, the hero, the marks and the ground,
+ * before the game does anything else. It saves the camera and the hero as they are when a save is clicked. */
+void view_drawn(Ctx *c)
+{
+    if (c != shot_by) return;                                        /* (nothing to put back; or another thread) */
+    shot_by = 0;
+    uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top;
+    play_drawn(c);
+    if (hidden) { uint32_t go = ext_thiscall(c, FX("?GetGo@Goid_@@ABEPAVGo@@XZ"), hidden, 0, 0), as = go ? rt_r32(G_MEM, go + 4) : 0; if (as) rt_w32(G_MEM, as + 0x30, rt_r32(G_MEM, as + 0x30) & ~0x10u); hidden = 0; }
+    if (kept_cam) {
+        shrink(); uint32_t eng = ENGINE();
+        if (eng && rt_r32(G_MEM, eng + 0x3c) == kept_cam) set_camera(c, kept_cam, kept);
+        kept_cam = 0;
+    }
+    c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top;
+}
 void view_frame(Ctx *c)
 {
+    view_drawn(c);                                                    /* (a frame that was drawn and never shown) */
     if (rt_r32(G_MEM, BEFORE_DRAW_AT) == BEFORE_DRAW) rt_w32(G_MEM, BEFORE_DRAW_AT, w32_thunk_register("view!before a frame", before_draw));
-    if (hidden) { rt_w32(G_MEM, hidden + 0x30, rt_r32(G_MEM, hidden + 0x30) & ~0x10u); hidden = 0; }
-    if (!kept_cam) return;
-    shrink();
-    uint32_t eng = ENGINE(), eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top;
-    if (eng && rt_r32(G_MEM, eng + 0x3c) == kept_cam) set_camera(c, kept_cam, kept);
-    kept_cam = 0; c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top;
 }

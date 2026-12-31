@@ -1400,9 +1400,10 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     shd.title = @"Shadow Detail"; she.title = @"Shadow Edges";
     DSSection *options = [DSSection new]; options.title = @"Options"; options.rows = @[eaxRow, padRow];
     options.summary = ^NSString * { return [NSString stringWithFormat:@"%@ · Controller %@", eaxRow.choices[eaxRow.index][@"label"], padRow.index ? @"off" : @"on"]; };
-    options.caption = @"Controller: the left stick walks, the right stick moves the pointer, A clicks, B is Escape, X and Y drink a health and a mana potion, "
-                       "LB and RB turn the camera, LT and RT zoom. On the D-pad, left and right change the character, up is the quick weapon select and down "
-                       "collects loot. L3 opens the map, R3 selects the whole party, Menu pauses, View opens the inventory. View and Menu held together quit the game.";
+    options.caption = @"Controller: the left stick walks, the right stick turns the camera and zooms. A attacks the marked enemy, or talks, opens and picks up; "
+                       "X and Y cast the two spells, B swaps sword and bow, LT and RT drink health and mana, LB and RB pick another enemy. D-pad: left and right "
+                       "change the hero, down collects loot, up changes the companions' stance (held: all orders). R3 changes the view, L3 opens the map, "
+                       "Menu pauses, View opens the inventory. View and Menu held together quit the game.";
     DSSection *display = [DSSection new], *graphics = [DSSection new], *modsSec = [DSSection new], *updSec = [DSSection new];
     DSRow *crashRow = [DSRow new]; crashRow.title = @"Crash Log"; crashRow.choices = crashlog_choices(); crashRow.index = crashlog_pref_on(saved) ? 0 : 1;
     DSSection *crashSec = [DSSection new]; crashSec.title = @"Crash Log"; crashSec.rows = @[crashRow]; crashSec.caption = CRASHLOG_CAPTION;

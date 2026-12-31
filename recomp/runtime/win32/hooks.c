@@ -170,6 +170,7 @@ int rt_override(Ctx *c, uint32_t addr)
     }
     if (addr == 0x57470du) { void camera_even(Ctx *); camera_even(c); }   /* WorldTime::Update, right before the camera's step */
     if (addr == 0x57470du) { void pad_frame(Ctx *); pad_frame(c); }   /* WorldTime::Update, once a frame: walking with a controller */
+    if (addr == 0x5d281fu) { int play_unasked(Ctx *); if (play_unasked(c)) return 1; }   /* GoMind::SDoJob: with a controller the hero does as it is told */
     if (addr == 0x5338e9u || addr == 0x694970u) { int native_override(Ctx *, uint32_t); if (native_override(c, addr)) return 1; }   /* native maths */
     if (addr == 0x5d2679u || addr == 0x5fbb3cu || addr == 0x5faf98u || addr == 0x574789u || addr == 0x5d281fu || addr == 0x5fae2eu || addr == 0x565464u || addr == 0x57470du) { int mpfeel_override(Ctx *, uint32_t); if (mpfeel_override(c, addr)) return 1; }   /* multiplayer feel */
     if (addr == 0x5faf98u) { void pad_hold(Ctx *); pad_hold(c); }
