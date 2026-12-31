@@ -105,9 +105,11 @@ static void party_update(Ctx *c)
     if (go && go == led.go && tick - led.tick == 1) lead(c);
     c->esp += 8;
 }
+void heroes_frame(Ctx *c);                                            /* heroes.c */
+void creator_portraits(Ctx *c);                                       /* creator.c */
 void camera_even(Ctx *c)                                              /* at WorldTime::Update */
 {
-    view_frame(c);
+    view_frame(c); heroes_frame(c); creator_portraits(c);
     if (rt_r32(G_MEM, PARTY_UPDATE_AT) == PARTY_UPDATE) rt_w32(G_MEM, PARTY_UPDATE_AT, w32_thunk_register("camera!GoParty::Update", party_update));
     tick++; if (stock()) return;
     uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top; even(c); c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top;

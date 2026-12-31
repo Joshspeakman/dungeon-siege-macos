@@ -77,18 +77,36 @@ order and press A. D-pad left and right choose between everybody and one compani
 
 ## More players at one screen
 
-Up to four players, each with a controller, play in the same picture. Each one has a character of the party, so there are
-as many places as the party has characters. It works in a single-player game and needs no setting.
+Up to four players, each with a controller, play in the same picture. Each one has a character of the party. It works in a
+single-player game, from its first minute on, and needs no setting.
 
 - **Join:** press A or Menu on another controller while the game is being played. It takes the next character nobody plays.
+  When there is none, the player makes a new one (below). A pack mule is nobody's to play.
 - **Leave:** hold Menu on that controller for a second, or switch it off. The character is a companion again. When the
   first player's controller is switched off, the next player goes on in their place.
 - **Change character:** D-pad left and right, among the characters nobody plays.
 
+**A new character.** The window is the multiplayer game's "Create New Character", with the same characters: farm boy, farm
+girl, dwarf and skeleton, and in Legends of Aranna also the half giant and the two Utraeans. The game is paused while it is
+open.
+
+| Button | |
+|---|---|
+| D-pad or a stick, up and down | Character, head, skin, hair, shirt, pants, name, Accept, Cancel |
+| D-pad or a stick, left and right | Change it |
+| A on the name | Write it letter by letter: up and down change the letter, right adds one, left takes one away, A is done |
+| LB, RB | Turn the character |
+| Y | A random look |
+| Menu | Accept |
+| B | Cancel |
+
+The name can also be typed on the keyboard. The new character stands beside the first player's, has what a new hero has,
+starts at level 0, and is saved with the game like every member of the party. The party has room for eight.
+
 Every player has the buttons above for their own character: walking, targets, aiming, spells, weapons, talking and picking
 up. The first player's character has the green ring. The second player's ring is blue, the third's orange and the fourth's
-purple, and the rings of their targets have the same color. The names of the targets are side by side at the top, each
-with a lamp in the player's color.
+purple, and the rings of their targets have the same color. The box at the top with the target's name and an enemy's
+health is for one player. With more there are only the rings, and everybody's own health is at the portraits on the left.
 
 - LT and RT are for the player's own character. The first player's are also for the companions nobody plays.
 - Companions nobody plays are shared out: each guards one of the players.
@@ -136,6 +154,10 @@ another order while walking, the walk waits until that is done or the stick is t
   place, and it is put back as soon as the frame is drawn, before the game does anything else.
 - `recomp/host/pad_hud.h` draws the names, the messages and the orders panel over the game. They are put together from the
   game's own frames, buttons, lamps, life bar and letters, read from its `Objects.dsres`, at the size of its own windows.
+- `recomp/runtime/win32/creator.c` has the new character. The game's own character screen (`UICharacterSelect`) is made a
+  second time for as long as the window is open. Its functions list the characters, change their looks and draw the one
+  shown. The one that is accepted is cloned into the party (`GoDb::SCloneGo`, `GoParty::RSAddMemberNow`) with the same
+  textures, head and name. A portrait isn't in a save, so it is taken again after loading.
 - `recomp/runtime/win32/pad.c` does the walking, once a frame at `WorldTime::Update`. The game only knows "move to a
   place", so while the stick is held each character is ordered to a place up to 4.5 m ahead (`GoMind::RSMove`, the order a
   click on the ground gives), and letting go gives the game's Stop (`GoMind::RSStop`). For the leader the ground ahead is

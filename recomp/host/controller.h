@@ -127,7 +127,7 @@ typedef struct { float lx, ly, rx, ry; uint32_t raw; } PadIn;
 static PadSource slots[PLAYERS];                         // each player's; [0]: the first player's
 static struct { PadSource s; uint32_t prev; } spare[8];  // the ones nobody plays with
 static uint32_t slot_prev[PLAYERS], slot_mask[PLAYERS];  // mask: buttons that were down when a window opened or closed: they count again once they are let go
-static double slot_menu[PLAYERS]; static int nspare;
+static double slot_menu[PLAYERS], slot_used; static int nspare;   // used: when the first player's was
 static struct { int vk; double at; } taps[4];            // keys pressed for a moment
 
 static int pad_same(PadSource a, PadSource b) { return a.gc == b.gc && a.test == b.test; }
@@ -196,7 +196,7 @@ static void pad_joins(int state)                         // a controller nobody 
     for (int i = 0; i < nspare; i++) {
         PadIn in = pad_read(spare[i].s, spare[i].prev); uint32_t hit = in.raw & ~spare[i].prev; spare[i].prev = in.raw; PadSource s = spare[i].s;
         int moved = hit || fabsf(in.lx) > 0.5f || fabsf(in.ly) > 0.5f;
-        if (pad_state.players == 1 && (!state || (pad_state.alone && moved))) {   // nobody else to play, or no game yet: it is the first player's now
+        if (pad_state.players == 1 && (!state || (moved && !(hit & (PAD_A | PAD_MENU)) && CACurrentMediaTime() - slot_used > 20))) {   // no game yet, or the first player's lies there unused: it is the first player's now
             if (!moved) continue;
             slots[0] = s; slot_mask[0] = 0; pad_sort(); return;
         }
@@ -244,7 +244,7 @@ static void pad_tick(int here, double dt)
     // buttons
     static int together; static double tapped[16], since[16]; double now = CACurrentMediaTime();
     const uint32_t both = PAD_VIEW | PAD_MENU; if ((raw & both) == both) together = 1;
-    float len = sqrtf(lx * lx + ly * ly), rlen = sqrtf(rx * rx + ry * ry);
+    float len = sqrtf(lx * lx + ly * ly), rlen = sqrtf(rx * rx + ry * ry); if (raw || len > 0.22f || rlen > 0.22f) slot_used = now;
     if (raw || len > 0.22f || rlen > 0.22f) pad_state.hands = 1;         // (0 again when the mouse moves: main.m)
     // LB in the world: a tap (on letting go) is the previous target, held or with the right stick it is for the pointer
     static int lb;                                                       // 1: went down in the world, 2: is or was for the pointer; until it is let go

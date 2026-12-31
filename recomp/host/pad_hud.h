@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------- the game's pictures
 typedef struct { CGImageRef im; int w, h; } HudArt;
 typedef struct { HudArt a; int high; struct { short x, y, w; } at[256]; } HudFont;   // y from the top
-enum { F_UL, F_TOP, F_UR, F_L, F_R, F_LL, F_BOT, F_LR, F_FILL, B_LT, B_MID, B_RT, H_LT, H_MID, H_RT, LAMP_OFF, LAMP_ON, ARROW_L, ARROW_R, LIFE, ARTS };
+enum { F_UL, F_TOP, F_UR, F_L, F_R, F_LL, F_BOT, F_LR, F_FILL, B_LT, B_MID, B_RT, H_LT, H_MID, H_RT, LAMP_OFF, LAMP_ON, ARROW_L, ARROW_R, HOVER_L, HOVER_R, S_LT, S_MID, S_RT, SH_LT, SH_MID, SH_RT, LIFE, ARTS };
 static HudArt hud_art[ARTS], hud_lamp[PLAYERS]; static HudFont hud_small, hud_text, hud_large; static int hud_ready;   // written before hud_ready, on another queue
 static const uint8_t hud_tint[PLAYERS][3] = {{0, 0, 0}, {60, 130, 235}, {235, 140, 30}, {175, 90, 230}};              // the lamps: as the rings under the characters (play.c); the first one's is green as it is
 
@@ -45,7 +45,7 @@ static int hud_letters(HudFont *f, const char *name, int high)   // lines of let
 static void hud_load(void)
 {
     static const char *const names[ARTS] = {"cpbox_ul", "cpbox_top", "cpbox_ur", "cpbox_l", "cpbox_r", "cpbox_ll", "cpbox_bot", "cpbox_lr", "box_alpha_154", "button5_lt_up", "button5_center_up", "button5_rt_up",
-        "button5_lt_hov", "button5_center_hov", "button5_rt_hov", "crystal_off_up", "crystal_on_up", "button_left_up", "button_right_up", 0};
+        "button5_lt_hov", "button5_center_hov", "button5_rt_hov", "crystal_off_up", "crystal_on_up", "button_left_up", "button_right_up", "button_left_hov", "button_right_hov", "button4_lt_up", "button4_center_up", "button4_rt_up", "button4_lt_hov", "button4_center_hov", "button4_rt_hov", 0};
     double t = CACurrentMediaTime(); int ok = 1;
     for (int i = 0; i < ARTS; i++) {
         char nm[80]; snprintf(nm, sizeof nm, "b_gui_cmn_%s", names[i] ?: ""); int w, h;
@@ -95,27 +95,24 @@ static void hud_middle(CGContextRef g, const HudFont *f, NSString *s, int x, int
 static void hud_end(CGContextRef g, CALayer *l) { CGImageRef im = CGBitmapContextCreateImage(g); l.contents = (__bridge id)im; CGImageRelease(im); CGContextRelease(g); }
 
 // ---------------------------------------------------------------- what is shown
-static CALayer *hud_root, *hud_box[PLAYERS], *hud_say, *hud_panel;
+static CALayer *hud_root, *hud_box, *hud_say, *hud_panel, *hud_make;
 static CALayer *hud_layer(void) { CALayer *l = [CALayer layer]; l.magnificationFilter = l.minificationFilter = kCAFilterLinear; [hud_root addSublayer:l]; return l; }
 static void hud_build(NSView *v)
 {
     hud_root = [CALayer layer]; hud_root.zPosition = 100; [v.layer addSublayer:hud_root];
-    for (int k = 0; k < PLAYERS; k++) hud_box[k] = hud_layer();
-    hud_say = hud_layer(); hud_panel = hud_layer();
+    hud_box = hud_layer(); hud_say = hud_layer(); hud_panel = hud_layer(); hud_make = hud_layer();
 }
 static void hud_place(CALayer *l, int x, int y, int w, int h, double u, CGSize sz) { l.frame = CGRectMake(x * u, sz.height - (y + h) * u, w * u, h * u); }   // u: points of the window for one of the game's
 #define HUD_TOP 28                                       // below the line where the game writes its messages
-static void hud_target(int k, const PadHud *h, int several, int cx, double u, CGSize sz)   // the name, a lamp in the player's color when there are several, and an enemy's life
+static void hud_target(const PadHud *h, int cx, double u, CGSize sz)   // the name, and an enemy's life
 {
-    NSString *s = @(h->p[k].target); int foe = h->p[k].foe, lamp = several ? 20 : 0, text = hud_width(&hud_text, s), w = text + lamp + 20, tall = foe ? 35 : 24; if (foe && w < 150) w = 150;
-    w += w & 1; CGContextRef g = hud_begin(w, tall); hud_frame(g, 0, 0, w, tall); int x = (w - text - lamp) / 2;
-    if (lamp) hud_part(g, &hud_lamp[k], 0, 0, hud_lamp[k].w, hud_lamp[k].h, x, 4, 16, 16);
-    hud_write(g, &hud_text, s, x + lamp, 5);
+    NSString *s = @(h->p[0].target); int foe = h->p[0].foe, text = hud_width(&hud_text, s), w = text + 20, tall = foe ? 35 : 24; if (foe && w < 150) w = 150;
+    w += w & 1; CGContextRef g = hud_begin(w, tall); hud_frame(g, 0, 0, w, tall); hud_write(g, &hud_text, s, (w - text) / 2, 5);
     if (foe) {
-        int all = w - 20, left = (int)lround((all - 2) * fmax(0, fmin(1, h->p[k].life))); CGContextSetRGBFillColor(g, 0, 0, 0, 1); CGContextFillRect(g, CGRectMake(10, tall - 21 - 7, all, 7));
+        int all = w - 20, left = (int)lround((all - 2) * fmax(0, fmin(1, h->p[0].life))); CGContextSetRGBFillColor(g, 0, 0, 0, 1); CGContextFillRect(g, CGRectMake(10, tall - 21 - 7, all, 7));
         if (left > 0) hud_part(g, &hud_art[LIFE], 0, 7, 27, 5, 11, 22, left, 5);   // the red one of the game's two bars
     }
-    hud_end(g, hud_box[k]); hud_place(hud_box[k], cx - w / 2, HUD_TOP, w, tall, u, sz);
+    hud_end(g, hud_box); hud_place(hud_box, cx - w / 2, HUD_TOP, w, tall, u, sz);
 }
 static void hud_message(const PadHud *h, int y, double u, CGSize sz)
 {
@@ -139,30 +136,60 @@ static void hud_orders(const PadHud *h, double u, CGSize sz)   // ten buttons ro
     hud_middle(g, &hud_small, h->many ? @"A: Give order     D-pad: For whom     B: Close" : @"A: Give order     B: Close", cx, TALL - 25);
     hud_end(g, hud_panel); hud_place(hud_panel, (int)(sz.width / u / 2) - ALL / 2, (int)(sz.height / u / 2) - TALL / 2, ALL, TALL, u, sz);
 }
+static void hud_plate(CGContextRef g, int over, NSString *s, int x, int y, int w)   // the small button of the game's windows
+{
+    int b = over ? SH_LT : S_LT; hud_draw(g, b, x, y, 0, 0); hud_draw(g, b + 1, x + 16, y, w - 32, 16); hud_draw(g, b + 2, x + w - 16, y, 0, 0); hud_middle(g, &hud_small, s, x + w / 2, y + 2);
+}
+static void hud_maker(const PadHud *h, double u, CGSize sz)   // "Create New Character" as in the multiplayer game: the name, the character in its box (the game draws it: creator.c), what it looks like
+{
+    static NSString *const words[] = {@"Character", @"Head", @"Skin", @"Hair", @"Shirt", @"Pants"};
+    enum { L = 20, LW = 190, R = MAKE_BOX_X + MAKE_BOX_W + 20, RW = 190 }; int bx = MAKE_BOX_X, by = MAKE_BOX_Y, bw = MAKE_BOX_W, bh = MAKE_BOX_H, row = h->make.row;
+    CGContextRef g = hud_begin(MAKE_W, MAKE_H); hud_frame(g, 0, 0, MAKE_W, MAKE_H);
+    CGContextClearRect(g, CGRectMake(bx, MAKE_H - by - bh, bw, bh));
+    hud_middle(g, &hud_large, @"Create New Character", MAKE_W / 2, 20);
+    int lamp = hud_width(&hud_large, @"Create New Character") / 2 + 26; hud_part(g, &hud_lamp[h->make.player], 0, 0, 16, 16, MAKE_W / 2 - lamp, 22, 16, 16); hud_part(g, &hud_lamp[h->make.player], 0, 0, 16, 16, MAKE_W / 2 + lamp - 16, 22, 16, 16);
+    hud_draw(g, F_TOP, bx + 4, by, bw - 8, 4); hud_draw(g, F_BOT, bx + 4, by + bh - 4, bw - 8, 4); hud_draw(g, F_L, bx, by + 4, 4, bh - 8); hud_draw(g, F_R, bx + bw - 4, by + 4, 4, bh - 8);
+    hud_draw(g, F_UL, bx, by, 0, 0); hud_draw(g, F_UR, bx + bw - 4, by, 0, 0); hud_draw(g, F_LL, bx, by + bh - 4, 0, 0); hud_draw(g, F_LR, bx + bw - 4, by + bh - 4, 0, 0);
+    // the name
+    int over = row == MAKE_NAMED, ny = by + 74; NSString *name = [[NSString alloc] initWithCString:h->make.name encoding:NSWindowsCP1252StringEncoding] ?: @"";
+    hud_middle(g, &hud_small, @"Enter Hero Name", L + LW / 2, ny - 20); hud_frame(g, L + 18, ny, LW - 36, 24);
+    hud_draw(g, over ? HOVER_L : ARROW_L, L, ny + 4, 0, 0); hud_draw(g, over ? HOVER_R : ARROW_R, L + LW - 16, ny + 4, 0, 0);
+    hud_middle(g, &hud_small, name, L + LW / 2, ny + 6);
+    if (h->make.edit) { CGContextSetRGBFillColor(g, 1, 1, 1, 1); CGContextFillRect(g, CGRectMake(L + LW / 2 + hud_width(&hud_small, name) / 2 + 1, MAKE_H - ny - 19, 1, 13)); }
+    hud_middle(g, &hud_small, h->make.edit ? @"Up and down: Letter" : over ? @"A: Write it" : @"", L + LW / 2, ny + 32); if (h->make.edit) hud_middle(g, &hud_small, @"Right: Next     A: Done", L + LW / 2, ny + 47);
+    // the looks
+    hud_frame(g, R, by, RW, bh);
+    for (int i = 0; i <= MAKE_PANTS; i++) {
+        int y = by + 17 + i * 26, on = h->make.rows >> i & 1, at = row == i; CGContextSetAlpha(g, on ? 1 : 0.35);
+        if (at) hud_plate(g, 1, words[i], R + 36, y, RW - 72); else hud_middle(g, &hud_small, words[i], R + RW / 2, y + 2);
+        hud_draw(g, at ? HOVER_L : ARROW_L, R + 18, y, 0, 0); hud_draw(g, at ? HOVER_R : ARROW_R, R + RW - 34, y, 0, 0); CGContextSetAlpha(g, 1);
+    }
+    hud_plate(g, row == MAKE_ACCEPT, @"Accept", MAKE_W / 2 - 148, by + bh + 10, 140); hud_plate(g, row == MAKE_CANCEL, @"Cancel", MAKE_W / 2 + 8, by + bh + 10, 140);
+    hud_middle(g, &hud_small, @"D-pad: Choose     LB, RB: Turn     Y: Random look     Menu: Accept     B: Cancel", MAKE_W / 2, MAKE_H - 21);
+    hud_end(g, hud_make); uint32_t mw, mh; dsr_mode_size(&mw, &mh); hud_place(hud_make, (int)mw / 2 - MAKE_W / 2, (int)mh / 2 - MAKE_H / 2, MAKE_W, MAKE_H, u, sz);
+}
 static void hud_update(NSView *v)
 {
-    static uint32_t seq = ~0u; static CGSize size; static uint32_t wide; static int bars[PLAYERS]; if (!v.layer || hud_ready != 1) return;
+    static uint32_t seq = ~0u; static CGSize size; static uint32_t wide; static int bars; if (!v.layer || hud_ready != 1) return;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); double now = ts.tv_sec + ts.tv_nsec / 1e9;
     PadHud h; memcpy(&h, (const void *)&pad_hud, sizeof h); h.say[sizeof h.say - 1] = h.who[sizeof h.who - 1] = 0;
     int live = pad_state.connected && now - pad_state.seen < 0.5, name = 0, there = 0;
-    for (int k = 0; k < PLAYERS; k++) { h.p[k].target[sizeof h.p[k].target - 1] = 0; if (live && h.p[k].target[0] && pad_state.in_game == 1) name |= 1 << k; there += h.players >> k & 1; }
+    for (int k = 0; k < PLAYERS; k++) there += h.players >> k & 1;
+    h.p[0].target[sizeof h.p[0].target - 1] = 0; name = live && there < 2 && h.p[0].target[0] && pad_state.in_game == 1;   // one player only: with several, the rings on the ground say who is after what
     double left = live ? h.say_until - now : 0;
-    if (!hud_root) { if (!live || (!name && left <= 0 && !h.orders)) return; hud_build(v); }
+    if (!hud_root) { if (!live || (!name && left <= 0 && !h.orders && !h.make.open)) return; hud_build(v); }
     CGSize sz = v.bounds.size; uint32_t mw, mh; dsr_mode_size(&mw, &mh); if (!mw || !mh) return;
     int changed = seq != h.seq || !CGSizeEqualToSize(size, sz) || wide != mw; seq = h.seq; size = sz; wide = mw;
     double u = fmin(sz.width / mw, sz.height / mh); CGRect in = CGRectMake((sz.width - mw * u) / 2, (sz.height - mh * u) / 2, mw * u, mh * u); sz = in.size;   // where the game's picture is (main.m: as large as fits)
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    hud_root.hidden = !name && left <= 0 && !(live && h.orders);
+    hud_root.hidden = !name && left <= 0 && !(live && (h.orders || h.make.open));
     if (!hud_root.hidden) {
-        hud_root.frame = in; int pitch = (int)(mw * (there > 2 ? 0.19 : 0.24)), x = (int)mw / 2 - pitch * (there - 1) / 2;   // side by side, in the order of the players
-        for (int k = 0; k < PLAYERS; k++) {
-            int on = name >> k & 1, bar = h.p[k].foe ? (int)(h.p[k].life * 256) : -1; hud_box[k].hidden = !on;
-            if (on && (changed || bar != bars[k])) { bars[k] = bar; hud_target(k, &h, there > 1, there > 1 ? x : (int)mw / 2, u, sz); }
-            x += h.players >> k & 1 ? pitch : 0;
-        }
-        if (changed) hud_message(&h, HUD_TOP + 45, u, sz);
-        hud_say.opacity = left <= 0 || h.orders ? 0 : left < 0.4 ? left / 0.4 : 1;
+        hud_root.frame = in; int bar = h.p[0].foe ? (int)(h.p[0].life * 256) : -1; hud_box.hidden = !name;
+        if (name && (changed || bar != bars)) { bars = bar; hud_target(&h, (int)mw / 2, u, sz); }
+        if (changed) hud_message(&h, there < 2 ? HUD_TOP + 45 : HUD_TOP, u, sz);
+        hud_say.opacity = left <= 0 || h.orders || h.make.open ? 0 : left < 0.4 ? left / 0.4 : 1;
         hud_panel.hidden = !(live && h.orders); if (changed && h.orders) hud_orders(&h, u, sz);
+        hud_make.hidden = !(live && h.make.open); if (changed && h.make.open) hud_maker(&h, u, sz);
     }
     [CATransaction commit];
 }
@@ -176,7 +203,7 @@ static void hud_start(NSView *v)                        // looks 30 times a seco
 }
 static void hud_shot(NSView *v, const char *path)       // test mode, "hud:<png>": draws it over the picture that is there already
 {
-    NSBitmapImageRep *under = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:@(path)]]; CGSize sz = v.bounds.size; if (!under || !hud_root || hud_root.hidden) { fprintf(stderr, "DungeonSiegeNative: hud: nothing to show\n"); return; }
+    NSBitmapImageRep *under = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:@(path)]]; CGSize sz = hud_root.bounds.size; if (!under || !hud_root || hud_root.hidden) { fprintf(stderr, "DungeonSiegeNative: hud: nothing to show\n"); return; }
     size_t w = (size_t)under.pixelsWide, hh = (size_t)under.pixelsHigh; CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef cg = CGBitmapContextCreate(NULL, w, hh, 8, w * 4, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
     CGContextDrawImage(cg, CGRectMake(0, 0, w, hh), under.CGImage); CGContextScaleCTM(cg, w / sz.width, hh / sz.height); [hud_root renderInContext:cg];

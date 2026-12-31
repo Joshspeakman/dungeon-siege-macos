@@ -17,7 +17,7 @@
 volatile PadState pad_state;
 /* play.c */
 int play_frame(Ctx *c, int state, uint32_t *m, int n);
-void play_left(void);
+void play_left(Ctx *c);
 int play_group(Ctx *c, int who, const uint32_t *m, int n, uint32_t *out);  /* the characters that player's stick walks, the one that leads first */
 int play_stands(int who);                                           /* that player's stick does something else now */
 void play_say(int who, const char *text);
@@ -288,6 +288,7 @@ static int walkable(Ctx *c, uint32_t sp, float radius)               /* AIQuery:
     uint32_t a[4] = {2, sp, 6, fbits(radius)}, q = rt_r32(G_MEM, 0x7a08ecu);
     return q && (ext_thiscall(c, FX("?IsAreaWalkable@AIQuery@@QAE_NW4eLogicalNodeFlags@siege@@ABUSiegePos@@KM@Z"), q, 4, a) & 0xff);
 }
+int pad_walkable(Ctx *c, uint32_t sp, float radius) { return walkable(c, sp, radius); }
 static float way_free(Ctx *c, uint32_t go, V3 dir, float most)       /* how far it can walk that way, in metres */
 {
     uint32_t hp = go_pos(c, go); if (!hp) return 0;
@@ -534,7 +535,7 @@ static void frame(Ctx *c)
                 int sel = 0; for (int i = 0; i < n; i++) sel += is_selected(c, m[i]);
                 LOG("party of %d, %d selected; first at %.2f %.2f %.2f, camera forward %.2f %.2f, job %u%s\n", n, sel, w.x, w.y, w.z, f.x, f.z, front_job(c, GO_MIND(m[0])), paused ? ", paused" : ""); }
         }
-    } else { forget(); play_left(); }
+    } else { forget(); play_left(c); }
     if (pad_state.in_game != state) { pad_state.in_game = state; LOG("state %d (world state %u)\n", state, ws); }
     pad_state.seen = now;
 }

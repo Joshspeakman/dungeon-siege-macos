@@ -20,7 +20,6 @@ typedef struct {
     int players;            /* host: how many of them play */
     int promote;            /* host: the first one's controller is gone, and this player's (1..) is the first one's now; the game clears it */
     uint32_t refused;       /* game: bit k: there is no character for player k; the host clears it, and the player with it */
-    int alone;              /* game: there is one character only */
     int hello;              /* host: one more for every controller that is there and could join */
     uint32_t want_inventory;/* game: one more each time the host is to press the inventory key */
     float zoom;             /* host: the right stick up and down in the game's own view, -1 (out) .. 1 (in); hooks.c camera_zoom */
@@ -29,12 +28,19 @@ typedef struct {
     int pointer;            /* host: LB is held in the world: the right stick moves the pointer, A and X click */
     float at_x, at_y;       /* game: where the pointer is, -1..1, y up */
     float point_x, point_y; /* host: either stick while the orders are open */
-    int in_game;            /* game: 0 outside the world, 1 walking about, 2 a game window (inventory, shop, options...) is open, 3 paused, 4 the orders are open */
+    int in_game;            /* game: 0 outside the world, 1 walking about, 2 a game window (inventory, shop, options...) is open, 3 paused, 4 the orders are open, or a character is being made */
+    uint8_t typed[32];      /* host: what is typed while a character is made: letters (Windows-1252), 1-4 the arrow keys up, down, left, right, 8, 13, 27 */
+    uint32_t typed_n;       /* host: how many so far */
     int lists;              /* game: the open window may hold a list (journal, load and save, options): the triggers scroll it */
     int view;               /* game: the camera, 0 the game's own, 1 over the shoulder, 2 the hero's eyes */
     double seen;            /* game: when in_game was last written (CLOCK_MONOTONIC seconds) */
 } PadState;
 extern volatile PadState pad_state;
+/* The window for a new character (creator.c): its rows, and its measures in the game's points. The character is drawn by the
+ * game in the box, the window round it by the host, so both have to know where it is: the middle of either is the middle of the
+ * screen, where the engine puts a smaller picture. */
+enum { MAKE_WHO, MAKE_HEAD, MAKE_SKIN, MAKE_HAIR, MAKE_SHIRT, MAKE_PANTS, MAKE_NAMED, MAKE_ACCEPT, MAKE_CANCEL, MAKE_ROWS };
+enum { MAKE_NAME = 14, MAKE_W = 720, MAKE_H = 292, MAKE_BOX_X = 230, MAKE_BOX_Y = 56, MAKE_BOX_W = 260, MAKE_BOX_H = 180 };
 /* What the host draws over the game for the controller (host/pad_hud.h), written on the game's thread (play.c) */
 enum { ORDERS = 10 };       /* three ways to move, three to fight, four to pick a target; clockwise from the upper left */
 typedef struct {
@@ -52,6 +58,12 @@ typedef struct {
     uint32_t set;           /* the ones that are in force (bit k) */
     char who[48];           /* whom they are for */
     int many;               /* there is a choice of whom */
+    struct {                /* a character is being made: */
+        int open, player;   /* for whom */
+        int row, edit;      /* MAKE_*; the name is written letter by letter */
+        uint32_t rows;      /* the rows where there is something to choose (bit k) */
+        char name[MAKE_NAME + 2];
+    } make;
 } PadHud;
 extern volatile PadHud pad_hud;
 #endif

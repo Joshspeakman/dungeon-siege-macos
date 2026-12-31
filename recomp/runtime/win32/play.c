@@ -227,8 +227,9 @@ static void mark(Ctx *c, uint32_t goid)                              /* the game
 }
 void play_draw(Ctx *c)                                               /* view.c: right before a frame is drawn */
 {
-    if (!pad_state.connected || pad_state.in_game != 1 || !pad_hero) return;
-    if (marks(0)) {                                                  /* and the pointer itself is out of the way */
+    int panel = pad_state.in_game == 4;                              /* the orders or the new character, and the pointer would only lie on top of them */
+    if (!pad_state.connected || (pad_state.in_game != 1 && !panel) || !pad_hero) return;
+    if (panel || marks(0)) {                                                  /* and the pointer itself is out of the way */
         uint32_t app = rt_r32(G_MEM, 0x79cf74u), ui = rt_r32(G_MEM, 0x7a065cu), cursor = ui ? rt_r32(G_MEM, ui + 0x100) : 0; if (!app) return;
         if (cursor && rt_r8(G_MEM, cursor + 0x108)) { rt_w8(G_MEM, cursor + 0x108, 0); drawn.cursor = cursor; }
         drawn.was_x = rt_rf32(G_MEM, app + 0x154); drawn.was_y = rt_rf32(G_MEM, app + 0x158); drawn.on = 1;
@@ -536,8 +537,24 @@ static uint32_t next_free(Ctx *c, uint32_t from, int by, const uint32_t *m, int 
 {
     int at = 0; while (at < n && m[at] != from) at++;
     if (at == n) at = by > 0 ? n - 1 : 0;
-    for (int i = 1; i <= n; i++) { uint32_t g = m[((at + by * i) % n + n) % n]; if (g != from && !owner(g) && is_alive(c, g)) return g; }
+    for (int i = 1; i <= n; i++) { uint32_t g = m[((at + by * i) % n + n) % n]; if (g != from && !owner(g) && is_alive(c, g) && !(ext_thiscall(c, FX("?IsPackOnly@GoInventory@@QBE_NXZ"), INVENTORY(g), 0, 0) & 0xff)) return g; }   /* (a mule carries, and is nobody's to play) */
     return 0;
+}
+int creator_open(void); int creator_start(Ctx *c, int player, uint32_t hero); int creator_frame(Ctx *c, const int *hit); uint32_t creator_make(Ctx *c, uint32_t hero); void creator_close(Ctx *c);   /* creator.c */
+static struct { int who, paused; } maker;                            /* a player is making a character of their own */
+static void refuse(int who, const char *why) { Player *was = P; P = &players[0]; pad_state.refused |= 1u << who; players[who].in = 0; say("%s", why); P = was; LOG("nobody for player %d\n", who + 1); }
+static void pause_for(Ctx *c, int *paused, int on)                   /* the world stands still while a panel is open, unless it did already or others play along */
+{
+    uint32_t app = rt_r32(G_MEM, 0x79cf74u), yes = 1, no = 0; if (!app) return;
+    if (on && !rt_r8(G_MEM, app + 0x7c) && !(w32_callback(c, 0x575afau, 0, 0) & 0xff)) { ext_thiscall(c, FX("?UserPause@AppModule@@QAEX_N@Z"), app, 1, &yes); *paused = 1; }
+    if (!on && *paused) { ext_thiscall(c, FX("?UserPause@AppModule@@QAEX_N@Z"), app, 1, &no); *paused = 0; }
+}
+static void make(Ctx *c, int state, const int *hit)                  /* once a frame while the creator is open */
+{
+    int who = maker.who, done = !pad_state.p[who].joined || (state != 1 && state != 3) ? -1 : creator_frame(c, hit); if (!done) return;
+    pause_for(c, &maker.paused, 0);
+    if (done > 0 && !creator_make(c, players[0].go)) { done = -1; LOG("creator: it could not be made\n"); }
+    creator_close(c); if (done < 0 && pad_state.p[who].joined) refuse(who, "No new character");
 }
 static struct { int who; double at; } window;                        /* another player's inventory is open: the game shows it for the selected character */
 static void roster(Ctx *c, int state, const uint32_t *m, int n)
@@ -561,7 +578,12 @@ static void roster(Ctx *c, int state, const uint32_t *m, int n)
         if (!in) { if (P->in) { P->in = 0; takes(c, 0); say("has left"); LOG("player %d left\n", k + 1); } continue; }
         if (P->go) continue;
         uint32_t g = next_free(c, players[k - 1].go, 1, m, n);
-        if (!g) { if (state != 1) continue; Player *q = P; P = &players[0]; pad_state.refused |= 1u << k; q->in = 0; say(n > 1 ? "Every character is being played" : "A second character is needed to play together"); LOG("nobody for player %d\n", k + 1); continue; }
+        if (!g) {                                                    /* nobody is free: they make a character of their own, if the party has room */
+            if (creator_open() || state != 1) continue;
+            if (n < 8 && !(w32_callback(c, 0x575afau, 0, 0) & 0xff) && creator_start(c, k, players[0].go)) { maker.who = k; pause_for(c, &maker.paused, 1); }
+            else refuse(k, n < 8 ? "Every character is being played" : "The party is full");
+            continue;
+        }
         P->in = 1; takes(c, g); P->played = 0; LOG("player %d has %08x\n", k + 1, g);
         if (is_selected(c, g)) { uint32_t off = 0; ext_thiscall(c, FX("?Select@Go@@QAE_N_N@Z"), g, 1, &off); }
     }
@@ -640,19 +662,24 @@ int play_frame(Ctx *c, int state, uint32_t *m, int n)                 /* state a
 {
     uint32_t app = rt_r32(G_MEM, 0x79cf74u), ws = rt_r32(G_MEM, rt_r32(G_MEM, 0x7a05c0u) + 0x20); if (app) { pad_state.at_x = rt_rf32(G_MEM, app + 0x154); pad_state.at_y = rt_rf32(G_MEM, app + 0x158); }
     if (logging()) { static int was; if (was != pad_state.pointer) { was = pad_state.pointer; LOG("pointer %s at %.2f %.2f\n", was ? "held" : "let go", pad_state.at_x, pad_state.at_y); } }
-    constants(c); pad_state.alone = n < 2; hook_rings(); roster(c, state, m, n);
+    constants(c); hook_rings(); roster(c, state, m, n);
     if (world_was != ws) { world_was = ws; players[0].played = 0; }
-    static int hello; if (hello != pad_state.hello && state == 1) { hello = pad_state.hello; if (n > 1) say("Another controller: press A on it to join in"); }
+    if (creator_open()) {                                            /* everybody's buttons, as the host adds them up (state 4) */
+        int hit[16]; for (int b = 0; b < 16; b++) { hit[b] = pad_state.p[0].press[b] != players[0].seen[b]; players[0].seen[b] = pad_state.p[0].press[b]; players[0].down[b] = 2; }
+        make(c, state, hit); P = players; if (creator_open()) return 4; state = 1;
+    }
+    static int hello; if (hello != pad_state.hello && state == 1) { hello = pad_state.hello; say("Another controller: press A on it to join in"); }
     for (int k = 0; k < PLAYERS; k++) { P = &players[k]; if (!k || P->go) state = buttons(c, state, m, n); }
     for (int k = 0; k < PLAYERS; k++) { P = &players[k]; show_target(c); }
     P = players; return state;
 }
 /* the world was left, or is loaded again: nobody in it is there any more */
-void play_left(void)
+void play_left(Ctx *c)
 {
+    creator_close(c);
     for (int k = 0; k < PLAYERS; k++) {
         Player *p = &players[k]; uint32_t seen[16]; memcpy(seen, p->seen, sizeof seen); int in = p->in; memset(p, 0, sizeof *p); memcpy(p->seen, seen, sizeof seen); p->in = in;
         if (pad_hud.p[k].target[0]) { pad_hud.p[k].target[0] = 0; pad_hud.seq++; }
     }
-    window.who = 0; memset(guards, 0, sizeof guards); if (wheel.open) { wheel.open = wheel.paused = 0; pad_hud.orders = 0; pad_hud.seq++; }
+    maker.paused = 0; window.who = 0; memset(guards, 0, sizeof guards); if (wheel.open) { wheel.open = wheel.paused = 0; pad_hud.orders = 0; pad_hud.seq++; }
 }

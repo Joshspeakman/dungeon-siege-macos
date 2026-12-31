@@ -1,0 +1,233 @@
+/* A character of one's own for whoever joins in when nobody is free to be played (play.c roster()).
+ *
+ * The multiplayer game has a small window for this, "Create New Character": the character turning in a box, and arrows for
+ * the character, head, skin, hair, shirt and pants. What is behind it (UICharacterSelect) works in a single player game as
+ * well: it makes the characters it shows, knows which faces and clothes each of them has, and draws the one that is chosen.
+ * So a second one is made for as long as the window is open, and the game's own functions do all of it. The window round it
+ * is put together by the host (host/pad_hud.h), from the measures of the game's own
+ * (ui/interfaces/multiplayer/staging_area_create_character.gas); the character is drawn here, at the end of the game's
+ * picture (ddraw.c, EndScene).
+ *
+ * The one that is accepted is made as any character of the party is, next to the hero, with the template, textures, head
+ * and name that were chosen, and saved with the game like the others. Only the portrait isn't in a save: portraits() takes
+ * the picture again, the way the game does for the hero. */
+#include "go.h"
+#include <ctype.h>
+
+#define SELECT      0x7a0870u                                        /* the game's own UICharacterSelect; the constructor would put ours there */
+#define NOBODY      rt_r32(G_MEM, 0x7a1324u)
+#define RENDERER()  rt_r32(G_MEM, ENGINE() + 0x44)
+#define STRING_FREE 0x402cb6u
+#define GOID(go)    rt_r32(G_MEM, (go) + 0x4c)
+enum { AIM = 0x44, ORBIT = 0x54, AZIMUTH = 0x58, AWAY = 0x5c, LIST = 0x60, AT = 0x68, SHOWN = 0x70, TURNED = 0x78, PARTS = 0xa0, READY = 0xac };   /* its fields: the camera (looks at, angles, distance), characters, which one, one to show in its place, a 3x3 matrix, parts (0x24 each: kind, name, choices at +0x10, which at +0x20), it is set up */
+int heroes_listed(Ctx *c, char (*name)[64], int max);                /* heroes.c */
+int pad_walkable(Ctx *c, uint32_t sp, float radius);                 /* pad.c */
+
+static struct { uint32_t it; int row, edit, own, name_at; char name[MAKE_NAME + 1]; double last; float turn; uint32_t typed; } mk;
+static int drawing;
+
+static const char *template_of(Ctx *c, uint32_t go) { uint32_t t = go ? ext_thiscall(c, FX("?GetTemplateName@Go@@QBEPBDXZ"), go, 0, 0) : 0; return t ? GS(t) : ""; }
+static uint32_t go_by(Ctx *c, uint32_t goid) { return goid && goid != NOBODY ? w32_callback(c, 0x51ef39u, 1, &goid) : 0; }
+static uint32_t shown(void) { uint32_t b = rt_r32(G_MEM, mk.it + LIST), e = rt_r32(G_MEM, mk.it + LIST + 4), i = rt_r32(G_MEM, mk.it + AT); return b + 4 * i < e ? rt_r32(G_MEM, b + 4 * i) : 0; }
+
+/* ---------------------------------------------------------------- the rows */
+static const struct { int kind; uint32_t next, prev; } rows[] = {    /* by MAKE_*: the kind of part, and the game's functions behind the two arrows */
+    {-1, 0x4f67d3, 0x4f67ef}, {4, 0x4f7126, 0x4f732c}, {0, 0x4f7086, 0x4f728c}, {1, 0x4f6fe5, 0x4f71eb}, {2, 0x4f6d27, 0x4f6dc8}, {3, 0x4f6e69, 0x4f6f27}};
+static int choices(Ctx *c, int row)                                  /* how many the character that is shown has */
+{
+    if (row == MAKE_WHO) return (int)(rt_r32(G_MEM, mk.it + LIST + 4) - rt_r32(G_MEM, mk.it + LIST)) / 4;
+    const char *who = template_of(c, go_by(c, shown()));
+    for (uint32_t p = rt_r32(G_MEM, mk.it + PARTS), e = rt_r32(G_MEM, mk.it + PARTS + 4); p != e; p += 0x24) {
+        uint32_t s = rt_r32(G_MEM, p + 4); if ((int)rt_r32(G_MEM, p) == rows[row].kind && s && !strcasecmp(GS(s), who)) return (int)(rt_r32(G_MEM, p + 0x14) - rt_r32(G_MEM, p + 0x10)) / 8;
+    }
+    return 0;
+}
+static void step(Ctx *c, int row, int by) { if (choices(c, row) > 1) ext_thiscall(c, by > 0 ? rows[row].next : rows[row].prev, mk.it, 0, 0); }
+static uint32_t dice(uint32_t n) { return n ? arc4random_uniform(n) : 0; }
+static const char *const *names_for(Ctx *c, int *n)
+{
+    static const char *const man[] = {"Aldric", "Bran", "Corin", "Edric", "Garrick", "Joren", "Kellan", "Merrick", "Osric", "Rowan", "Tobin", "Wystan"},
+        *const woman[] = {"Adela", "Brenna", "Cerys", "Elspeth", "Gwyn", "Isolde", "Linnea", "Maren", "Nessa", "Rhian", "Tamsin", "Willa"},
+        *const dwarf[] = {"Brokk", "Durgan", "Grimbel", "Haldor", "Korgan", "Rurik", "Stenn", "Thrand"}, *const bones[] = {"Bones", "Dusty", "Knuckle", "Marrow", "Old Tom", "Rattle", "Shank", "Tibbs"},
+        *const giant[] = {"Bram", "Dorn", "Gorm", "Hurn", "Mott", "Orrin", "Tarn", "Urgo"}, *const blue[] = {"Azul", "Kessim", "Oril", "Sethra", "Tavi", "Umir", "Yanni", "Zeth"};
+    const char *who = template_of(c, go_by(c, shown()));
+#define LISTOF(a) (*n = (int)(sizeof a / sizeof *a), a)
+    return strstr(who, "dwarf") ? LISTOF(dwarf) : strstr(who, "skel") ? LISTOF(bones) : strstr(who, "giant") ? LISTOF(giant) : strstr(who, "utrae") ? LISTOF(blue) : strstr(who, "girl") ? LISTOF(woman) : LISTOF(man);
+}
+static void suggest(Ctx *c, int by) { int n; const char *const *l = names_for(c, &n); mk.name_at = by ? (mk.name_at + by + n) % n : (int)dice((uint32_t)n); snprintf(mk.name, sizeof mk.name, "%s", l[mk.name_at % n]); mk.edit = mk.own = 0; }
+static void show(Ctx *c)                                             /* to the host */
+{
+    uint32_t on = 1u << MAKE_NAMED | 1u << MAKE_ACCEPT | 1u << MAKE_CANCEL; for (int r = 0; r <= MAKE_PANTS; r++) if (choices(c, r) > 1) on |= 1u << r;
+    pad_hud.make.rows = on; pad_hud.make.row = mk.row; pad_hud.make.edit = mk.edit; snprintf((char *)pad_hud.make.name, sizeof pad_hud.make.name, "%s", mk.name); pad_hud.seq++;
+}
+static void click(Ctx *c)                                            /* the sound of the window's buttons, as the game plays it (0x486e12) */
+{
+    uint32_t a[4] = {gpstr(c, "s_e_frontend_tiny_button"), 0, 1, 0}, mgr = rt_r32(G_MEM, 0x7a0654u); if (mgr) ext_thiscall(c, 0x62e80bu, mgr, 4, a);
+}
+
+/* ---------------------------------------------------------------- opening and closing */
+int creator_open(void) { return mk.it != 0; }
+void creator_close(Ctx *c)
+{
+    if (!mk.it) return;
+    uint32_t it = mk.it, own = rt_r32(G_MEM, SELECT); mk.it = 0; pad_hud.make.open = 0; pad_hud.seq++;
+    ext_thiscall(c, 0x4f5d73u, it, 0, 0); ext_thiscall(c, 0x4f56b5u, it, 0, 0); rt_w32(G_MEM, SELECT, own); heap_free(w32_process_heap, it); LOG("creator closed\n");
+}
+int creator_start(Ctx *c, int player, uint32_t hero)
+{
+    uint32_t own = rt_r32(G_MEM, SELECT), several = 1; memset(&mk, 0, sizeof mk);
+    mk.it = heap_alloc(w32_process_heap, 8, 0xc0); ext_thiscall(c, 0x4f55fcu, mk.it, 1, &several); rt_w32(G_MEM, SELECT, own);
+    ext_thiscall(c, 0x4f7c2eu, mk.it, 0, 0);                         /* the characters, from config:multiplayer:characters */
+    if (choices(c, MAKE_WHO) < 1) { LOG("creator: no characters\n"); creator_close(c); return 0; }
+    ext_thiscall(c, 0x4f56dfu, mk.it, 0, 0);                         /* what they can look like */
+    if (!G_MEM[mk.it + READY]) { LOG("creator: isn't ready\n"); creator_close(c); return 0; }
+    const char *who = template_of(c, hero); int n = choices(c, MAKE_WHO);
+    for (int i = 0; i < n; i++) {                                    /* each one with a look of its own; the first to be shown isn't the hero's double */
+        for (int r = MAKE_HEAD; r <= MAKE_PANTS; r++) for (uint32_t k = dice((uint32_t)choices(c, r)); k > 0; k--) step(c, r, 1);
+        step(c, MAKE_WHO, 1);
+    }
+    if (!strcasecmp(template_of(c, go_by(c, shown())), who)) step(c, MAKE_WHO, 1);
+    suggest(c, 0); mk.last = now_s(); mk.typed = pad_state.typed_n; pad_hud.make.player = player; pad_hud.make.open = 1; show(c);
+    LOG("creator open for player %d, %d characters\n", player + 1, n); return 1;
+}
+
+/* ---------------------------------------------------------------- once a frame: 1 accepted, -1 cancelled */
+static int letter(int ch) { return ch >= 32 && ch < 256 && !strchr("\"<>:/\\|?*.%;", ch); }   /* the game's own window takes no others */
+static void type(int ch) { size_t l = strlen(mk.name); if (ch == 8) { if (l) mk.name[l - 1] = 0; } else if (letter(ch) && l < MAKE_NAME && (l || ch != ' ')) { mk.name[l] = (char)ch; mk.name[l + 1] = 0; } }
+static void spell(int by)                                            /* the last letter, without a keyboard */
+{
+    static const char abc[] = "abcdefghijklmnopqrstuvwxyz '-"; size_t l = strlen(mk.name); if (!l) { type('A'); return; }
+    char ch = mk.name[l - 1]; const char *p = strchr(abc, tolower((unsigned char)ch)); int n = (int)sizeof abc - 1, i = p && ch ? (int)(p - abc) : 0; if (l == 1) n = 26;
+    ch = abc[(i + by + n) % n]; mk.name[l - 1] = l == 1 || mk.name[l - 2] == ' ' ? (char)toupper(ch) : ch;
+}
+int creator_frame(Ctx *c, const int *hit)                            /* hit: the buttons (PAD_* bits) that were pressed */
+{
+    static double again; static int way; double now = now_s(), dt = now - mk.last; mk.last = now; if (dt > 0.1) dt = 0.1;
+    uint32_t t[2]; double d = dt; memcpy(t, &d, 8); ext_thiscall(c, 0x4f5da6u, mk.it, 2, t);   /* it breathes, though the world stands still */
+    int up = hit[6], down = hit[7], left = hit[8], right = hit[9], ok = hit[0], no = hit[1], done = hit[10], changed = 0, was = mk.row;
+    float x = pad_state.point_x, y = pad_state.point_y; int w = fabsf(x) > fabsf(y) ? (x > 0.55f ? 4 : x < -0.55f ? 3 : 0) : (y > 0.55f ? 1 : y < -0.55f ? 2 : 0);
+    if (w != way) { way = w; again = now + 0.4; } else if (w && now > again) again = now + 0.14; else w = 0;   /* the stick: at once, and again while it is held */
+    up |= w == 1; down |= w == 2; left |= w == 3; right |= w == 4;
+    for (; mk.typed != pad_state.typed_n; mk.typed++) {              /* the keyboard writes the name, whatever row it is on */
+        int ch = pad_state.typed[mk.typed % sizeof pad_state.typed];
+        if (ch == 1) up = 1; else if (ch == 2) down = 1; else if (ch == 3) left = 1; else if (ch == 4) right = 1; else if (ch == 27) no = 1; else if (ch == 13) done = 1; else { if (!mk.own && ch != 8) mk.name[0] = 0; mk.own = 1; type(ch); mk.edit = 0; mk.row = MAKE_NAMED; changed = 1; }   /* the first letter takes the place of the one suggested */
+    }
+    if (mk.edit) {                                                   /* the name, letter by letter */
+        if (up || down) spell(up ? 1 : -1);
+        if (right && strlen(mk.name) < MAKE_NAME) { size_t l = strlen(mk.name); if (l) { mk.name[l] = mk.name[l - 1] == ' ' ? 'A' : 'a'; mk.name[l + 1] = 0; } else type('A'); }
+        if (left) type(8);
+        if (up | down | left | right) changed = mk.own = 1;
+        if (ok || no || done) { mk.edit = 0; changed = 1; } ok = no = done = 0;
+    } else {
+        for (int i = 0; (up || down) && i < MAKE_ROWS; i++) { mk.row = (mk.row + (down ? 1 : MAKE_ROWS - 1)) % MAKE_ROWS; if (pad_hud.make.rows >> mk.row & 1) break; }
+        if (left || right) {
+            int by = right ? 1 : -1; changed = 1;
+            if (mk.row <= MAKE_PANTS) { step(c, mk.row, by); if (mk.row == MAKE_WHO && !mk.own) suggest(c, 0); }   /* a name of their own stays */
+            else if (mk.row == MAKE_NAMED) suggest(c, by); else mk.row = mk.row == MAKE_ACCEPT ? MAKE_CANCEL : MAKE_ACCEPT;
+        }
+        if (hit[3]) { for (int r = MAKE_HEAD; r <= MAKE_PANTS; r++) for (uint32_t k = dice((uint32_t)choices(c, r)); k > 0; k--) step(c, r, 1); changed = 1; }   /* Y: any look */
+        if (ok) { if (mk.row == MAKE_NAMED) { mk.edit = 1; changed = 1; } else if (mk.row == MAKE_ACCEPT) done = 1; else if (mk.row == MAKE_CANCEL) no = 1; else { step(c, mk.row, 1); if (mk.row == MAKE_WHO && !mk.own) suggest(c, 0); changed = 1; } }
+    }
+    float turn = (pad_state.p[0].held & PAD_RB ? 1.0f : 0) - (pad_state.p[0].held & PAD_LB ? 1.0f : 0); mk.turn += turn * 3 * (float)dt;
+    float sn = sinf(mk.turn), cs = cosf(mk.turn), r[9] = {cs, 0, sn, 0, 1, 0, -sn, 0, cs}; for (uint32_t i = 0; i < 9; i++) rt_wf32(G_MEM, mk.it + TURNED + 4 * i, r[i]);
+    if (changed || mk.row != was) { click(c); show(c); }
+    if (done && !mk.name[strspn(mk.name, " ")]) { done = 0; mk.row = MAKE_NAMED; suggest(c, 0); show(c); }
+    return no ? -1 : done;
+}
+
+/* ---------------------------------------------------------------- the one that was accepted */
+static uint32_t place_beside(Ctx *c, uint32_t hero, uint32_t out)    /* a step away, where one can stand */
+{
+    uint32_t p = go_pos(c, hero); memcpy(GP(out), GP(p), 16);
+    for (int ring = 0; ring < 3; ring++) for (int i = 0; i < 8; i++) {
+        float a = (float)i * 0.785398f, d = 1.3f + 0.7f * (float)ring; memcpy(GP(out), GP(p), 16);
+        rt_wf32(G_MEM, out, rt_rf32(G_MEM, p) + d * cosf(a)); rt_wf32(G_MEM, out + 8, rt_rf32(G_MEM, p + 8) + d * sinf(a)); if (pad_walkable(c, out, 0.4f)) return out;
+    }
+    memcpy(GP(out), GP(p), 16); return out;
+}
+uint32_t creator_make(Ctx *c, uint32_t hero)                         /* the new member of the party, or 0 */
+{
+    uint32_t esp = c->esp, s = scratch(c, 64), who = go_by(c, shown()), party = ext_thiscall(c, FX("?GetParent@Go@@QBEPAV1@XZ"), hero, 0, 0), pc = go_comp(party, "?GetParty@Go@@QAEPAVGoParty@@XZ"), db = rt_r32(G_MEM, 0x7a05c8u), go = 0;
+    memset(GP(s), 0, 64); if (!who || !pc || !db) { c->esp = esp; return 0; }
+    uint32_t nm = heap_alloc(w32_process_heap, 8, 64); snprintf((char *)GP(nm), 64, "%s", template_of(c, who));
+    uint32_t a[3] = {rt_r32(G_MEM, party + 0x4c), nm, 0}, req = w32_callback(c, FX("?MakeGoCloneReq@@YAAAUGoCloneReq@@PBUGoid_@@PBD@Z"), 2, a), sp = place_beside(c, hero, s), yes = 1;
+    ext_thiscall(c, FX("?SetStartingPos@GoCloneReq@@QAEXABUSiegePos@@@Z"), req, 1, &sp); ext_thiscall(c, FX("?SetSnapToTerrain@GoCloneReq@@QAEX_N@Z"), req, 1, &yes);
+    uint32_t id = ext_thiscall(c, FX("?SCloneGo@GoDb@@QAEPBUGoid_@@ABUGoCloneReq@@@Z"), db, 1, &req); go = go_by(c, id);
+    if (go) {
+        static const uint32_t part[3] = {0x4f69e3, 0x4f68aa, 0x4f6c1e};   /* the clothes (skin 0), the face and hair (skin 1), the head, as the screen gives them to the one it shows (0x4f6692) */
+        for (uint32_t i = 0; i < 3; i++) {
+            uint32_t str = s + 16 + 8 * i; ext_thiscall(c, part[i], mk.it, 1, &str); uint32_t t = rt_r32(G_MEM, str), b[2] = {i, t};
+            if (t && *GS(t)) { if (i < 2) ext_thiscall(c, FX("?SSetDynamicTexture@GoAspect@@QAEXW4ePlayerSkin@@PBD@Z"), rt_r32(G_MEM, go + 4), 2, b); else ext_thiscall(c, 0x56e838u, rt_r32(G_MEM, go + 0x2c), 1, &str); }
+            LOG("creator: part %u is %s\n", i, t ? GS(t) : "-"); ext_thiscall(c, STRING_FREE, str, 0, 0);
+        }
+        uint32_t name = gpstr(c, mk.name); ext_thiscall(c, FX("?SSetScreenName@GoCommon@@AAEXABV?$gpbstring@DU?$char_traits@D@std@@V?$allocator@D@2@@@@Z"), rt_r32(G_MEM, go + 0x10), 1, &name);
+        ext_thiscall(c, FX("?RSAddMemberNow@GoParty@@QAEXPAVGo@@@Z"), pc, 1, &go);
+    }
+    heap_free(w32_process_heap, nm); c->esp = esp; LOG("creator: %s the %s is %08x\n", mk.name, template_of(c, who), go); return go;
+}
+
+/* ---------------------------------------------------------------- drawing */
+static void d3d(Ctx *c, int method, int n, const uint32_t *a)        /* a method of the game's Direct3D device */
+{
+    uint32_t dev = rt_r32(G_MEM, RENDERER() + 0x600), b[8] = {dev}; for (int i = 0; i < n; i++) b[i + 1] = a[i];
+    w32_callback(c, rt_r32(G_MEM, rt_r32(G_MEM, dev) + 4 * (uint32_t)method), n + 1, b);
+}
+enum { D3D_CLEAR = 10, D3D_SET_VIEWPORT = 13, D3D_GET_VIEWPORT = 15 };
+float creator_height(Ctx *c, uint32_t go)                            /* how high its head is, in metres; 0: not known */
+{
+    uint32_t esp = c->esp, s = scratch(c, 48), a[3] = {s + 32, s, s + 12}, aspect = go ? rt_r32(G_MEM, rt_r32(G_MEM, go + 4) + 0x34) : 0, body = aspect ? ext_thiscall(c, 0x47abebu, rt_r32(G_MEM, 0x7a05dcu), 1, &aspect) : 0; float y = 0;
+    strcpy((char *)GP(s + 32), "bip01_head"); if (body && (ext_thiscall(c, FX("?GetBoneOrientation@Aspect@nema@@QBE_NPBDAAUvector_3@@AAUQuat@@@Z"), body, 3, a) & 0xff)) y = rt_rf32(G_MEM, s + 4);
+    c->esp = esp; return y > 0.3f && y < 6 ? y : 0;
+}
+void creator_scene(Ctx *c)                                           /* ddraw.c, before the end of a scene: the character, in the window's box */
+{
+    if (!mk.it || drawing || !ENGINE() || !RENDERER()) return;
+    drawing = 1; uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top, esp = c->esp, s = scratch(c, 64), ren = RENDERER(), cam = rt_r32(G_MEM, ENGINE() + 0x3c), ws = rt_r32(G_MEM, 0x7a05c0u) + 0x20, state = rt_r32(G_MEM, ws);
+    int w = (int)rt_r32(G_MEM, ren + 0x66c), h = (int)rt_r32(G_MEM, ren + 0x670), x = w / 2 - MAKE_W / 2 + MAKE_BOX_X, y = h / 2 - MAKE_H / 2 + MAKE_BOX_Y;
+    static uint8_t cam_was[0x200]; float tall = creator_height(c, go_by(c, shown())); tall = fmaxf(tall ? tall + 0.35f : 0, 2.0f);   /* a dwarf stays smaller than the others; a giant fits as well */
+    memcpy(cam_was, GP(cam), sizeof cam_was); rt_wf32(G_MEM, mk.it + AIM, 0); rt_wf32(G_MEM, mk.it + AIM + 4, tall * 0.48f); rt_wf32(G_MEM, mk.it + AIM + 8, 0); rt_wf32(G_MEM, mk.it + AZIMUTH, 0.1f);
+    uint32_t dark[7] = {ren, (uint32_t)x, (uint32_t)y, (uint32_t)(x + MAKE_BOX_W), (uint32_t)(y + MAKE_BOX_H), 0xe8000000u, 0};
+    d3d(c, D3D_GET_VIEWPORT, 1, (uint32_t[]){s + 24});
+    w32_callback(c, 0x661316u, 7, dark);                           /* the game's own shade (it fades its pictures with it) */
+    rt_wf32(G_MEM, cam + 0x11c, (float)MAKE_BOX_W / (float)w); rt_wf32(G_MEM, cam + 0x120, (float)MAKE_BOX_H / (float)h); rt_wf32(G_MEM, cam + 0x124, 2 * atanf(tall * 0.57f * MAKE_BOX_W / MAKE_BOX_H / rt_rf32(G_MEM, mk.it + AWAY)));
+    ext_thiscall(c, 0x66192au, cam, 0, 0);
+    uint32_t view[6] = {(uint32_t)x, (uint32_t)y, MAKE_BOX_W, MAKE_BOX_H, 0, 0x3f800000u}, clear[6] = {0, 0, 2, 0, 0x3f800000u, 0}; memcpy(GP(s), view, 24);
+    d3d(c, D3D_SET_VIEWPORT, 1, &s); d3d(c, D3D_CLEAR, 6, clear);
+    rt_w32(G_MEM, ws, 0x23); ext_thiscall(c, 0x4f5e87u, mk.it, 0, 0); rt_w32(G_MEM, ws, state);   /* as in the multiplayer game's waiting room, which has the small window */
+    memcpy(GP(cam), cam_was, sizeof cam_was);                       /* the game's camera is where it was */
+    ext_thiscall(c, 0x66192au, cam, 0, 0); d3d(c, D3D_SET_VIEWPORT, 1, (uint32_t[]){s + 24});
+    c->esp = esp; c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top; drawing = 0;
+}
+
+/* ---------------------------------------------------------------- portraits */
+static uint32_t portrait(Ctx *c, uint32_t go)                        /* its face, as the game takes the hero's (0x4f8195): drawn by itself, read back, and kept as a texture; 0: not yet */
+{
+    uint32_t esp = c->esp, it = scratch(c, 0xc0), r = scratch(c, 16), ren = RENDERER(), full[2] = {0x3f800000u, 0x3f800000u}, yes = 1, end[2] = {0, 1}, tex = 0;
+    memset(GP(it), 0, 0xc0); rt_w32(G_MEM, it + SHOWN, GOID(go)); rt_w32(G_MEM, it + 0x24, ~0u); rt_wf32(G_MEM, it + 0x34, 1); for (uint32_t i = 0; i < 3; i++) rt_w32(G_MEM, it + 0x10 + 4 * i, rt_r32(G_MEM, 0x723ee8u) & (i ? ~0u : 0));   /* as 0x4f6760 sets them */
+    drawing = 1; ext_thiscall(c, 0x650dc1u, ren, 1, &yes); ext_thiscall(c, 0x653229u, ren, 2, full); ext_thiscall(c, 0x4f608au, it, 0, 0); ext_thiscall(c, 0x650f13u, ren, 2, end); drawing = 0;
+    int w = (int)rt_r32(G_MEM, ren + 0x66c) / 2, h = (int)rt_r32(G_MEM, ren + 0x670) / 2, at[4] = {w - 20, h - 23, w + 44, h + 41}; memcpy(GP(r), at, 16);
+    uint32_t a[2] = {0, r}, pic = ext_thiscall(c, 0x65201eu, ren, 2, a);
+    if (pic) {
+        uint32_t px = rt_r32(G_MEM, pic + 0xc), n = rt_r32(G_MEM, pic) * rt_r32(G_MEM, pic + 4); for (uint32_t i = 0; px && i < n; i++) G_MEM[px + 4 * i + 3] = 0xff;
+        uint32_t b[7] = {gpstr(c, "portrait"), pic, 0, 0, 0x80, 0, 1}; tex = ext_thiscall(c, 0x651ee5u, ren, 7, b);
+    }
+    c->esp = esp; return tex;
+}
+void creator_portraits(Ctx *c)                                       /* camera.c, once a frame, with or without a controller: the members that were made here: with the face they have, after a save was loaded as well */
+{
+    static struct { uint32_t goid, tex; } done[16]; static char name[32][64]; static int listed = -1; static double looked;
+    double now = now_s(); if (now - looked < 0.25 && now >= looked) return;
+    looked = now; uint32_t wsp = rt_r32(G_MEM, 0x7a05c0u), ws = wsp ? rt_r32(G_MEM, wsp + 0x20) : 0, m[16];
+    if (!wsp || ws == 27 || mk.it || !(w32_callback(c, FX("?IsInGame@@YA_NW4eWorldState@@@Z"), 1, &ws) & 0xff) || (w32_callback(c, 0x575afau, 0, 0) & 0xff)) return;   /* 27: a cutscene */
+    uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top; int n = party_members(c, m, 16); if (listed <= 0) listed = heroes_listed(c, name, 32);
+    uint32_t server = rt_r32(G_MEM, 0x7a05ecu), hero = server ? ext_thiscall(c, FX("?GetScreenHero@Server@@QAEPAVGo@@XZ"), server, 0, 0) : 0;   /* the game sees to that one */
+    for (int i = 0; i < n && i < 16; i++) {
+        uint32_t actor = go_comp(m[i], "?GetActor@Go@@QAEPAVGoActor@@XZ"); if (!actor || m[i] == hero) continue;
+        if (done[i].goid == GOID(m[i]) && done[i].tex && rt_r32(G_MEM, actor + 0x20) == done[i].tex) continue;
+        int ours = 0; const char *t = template_of(c, m[i]); for (int k = 0; k < listed; k++) ours |= !strcasecmp(name[k], t);
+        if (!ours) continue;
+        uint32_t tex = portrait(c, m[i]), a[2] = {tex, 0}; if (!tex) continue;   /* (0: it is the actor's from now on) */
+        ext_thiscall(c, 0x5b71a2u, actor, 2, a); done[i].goid = GOID(m[i]); done[i].tex = tex; LOG("portrait of %08x\n", m[i]); break;   /* one at a time */
+    }
+    c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top;
+}

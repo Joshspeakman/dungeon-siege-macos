@@ -374,8 +374,16 @@ static void rel_motion(double gx, double gy)
 - (void)keyDown:(NSEvent *)e
 {
     if (e.modifierFlags & NSEventModifierFlagCommand) { [super keyDown:e]; return; }
-    key_event(e.keyCode, 1, e.ARepeat);
     NSString *s = e.characters;
+    if (pad_hud.make.open) {                                              // a character is being made: this is its name
+        for (NSUInteger k = 0; k < s.length; k++) {
+            uint16_t w = [s characterAtIndex:k]; uint8_t b = 0;
+            if (w >= NSUpArrowFunctionKey && w <= NSRightArrowFunctionKey) b = (uint8_t)(w - NSUpArrowFunctionKey + 1); else if (w == 127) b = 8; else if (w == 3 || w == 13) b = 13; else if (w != 27 && w < 32) continue; else if (w32_wide_to_mb(1252, &w, 1, &b, 1) != 1) continue;
+            pad_state.typed[pad_state.typed_n % sizeof pad_state.typed] = b; pad_state.typed_n++;
+        }
+        return;
+    }
+    key_event(e.keyCode, 1, e.ARepeat);
     for (NSUInteger k = 0; k < s.length; k++) {
         unichar ch = [s characterAtIndex:k]; uint8_t b; uint16_t w = ch;
         if (ch >= 0xf700) continue;                                   // function keys
