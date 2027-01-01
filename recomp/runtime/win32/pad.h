@@ -13,6 +13,8 @@ typedef struct {
     uint32_t press[16];     /* host: how often each button (bit k of PAD_*) has gone down in the world or with the orders open */
     uint32_t held;          /* host: the buttons that are down */
     float turn, look, zoom; /* host: another player's right stick in their half of the screen, as PadState's are the first one's */
+    int pulling;            /* host: the right stick is held in and the walking stick moves the camera: to or away from the hero, */
+    float pull;             /*       -1 (away) .. 1 (nearer); x and y are 0 meanwhile */
     int view;               /* game: their camera, as PadState.view */
 } PadPlayer;
 enum { SHOCKS = 16 };

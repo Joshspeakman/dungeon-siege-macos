@@ -19,7 +19,8 @@ names below are the Xbox ones.
 | D-pad left, right | Play the previous, next party member |
 | D-pad down | Collect Loot |
 | D-pad up | Next stance for the companions. Held: the orders panel |
-| Right stick pressed | Next view: the game's, over the shoulder, first person. Held: selects the whole party |
+| Right stick pressed | Next view: the game's, over the shoulder, first person. Held and let go: the whole party, and the next time only the hero again |
+| Right stick held in, left stick up and down | Over the shoulder: the camera's distance from the hero. In the game's view: zooms |
 | Left stick pressed | Map |
 | Menu | Pause. Held: the game's menu |
 | View | Inventory |
@@ -152,7 +153,9 @@ A save made while several play is an ordinary save. After loading, the controlle
 
 ## The views
 
-Over the shoulder the camera stays behind the hero, and comes closer where a wall is in the way. In first person the hero
+Over the shoulder the camera stays behind the hero, and comes closer where a wall is in the way. With the right stick held
+in, the left stick moves it from 2 m to 12 m behind, down for further away, and the hero stands until the left stick is let
+go. Each player has a distance of their own, and it stays until the game is quit. In first person the hero
 isn't drawn, and there are no hands or weapons to see. In both, the camera turns to an enemy when it is attacked, unless
 the hero walks or the right stick is used. The view changes only the picture. A save made in any view is an ordinary save.
 
@@ -165,7 +168,7 @@ The mouse, trackpad and keyboard work at the same time, and moving the mouse bri
 the game's own key settings (Options > Input): Inventory moved to another key is still on View. A command with no key, or
 only one with Ctrl, Alt or Shift, does nothing on the controller.
 
-With the whole party selected, every character walks: the first one leads and the others keep beside and behind it. The
+With the whole party selected, every character walks: the one that was played leads and the others keep beside and behind it. The
 leader walks exactly where the stick points, at the game's walking speed, and stops when the stick is let go. Where the
 way is blocked it slides along the wall or rail, and it stops when the stick points straight at one. After an attack or
 another order while walking, the walk waits until that is done or the stick is turned well away.

@@ -593,7 +593,8 @@ static void roster(Ctx *c, int state, const uint32_t *m, int n)
     }
     was = state;
     if (!window.who || !P->go) {                                     /* the selected one, as ever */
-        uint32_t s = 0, theirs = 0; for (int i = 0; i < n && !s; i++) if (is_selected(c, m[i]) && is_alive(c, m[i])) { if (owner(m[i]) > 1) theirs = theirs ? theirs : m[i]; else s = m[i]; }
+        uint32_t s = P->go && is_selected(c, P->go) && is_alive(c, P->go) ? P->go : 0, theirs = 0;   /* (one of several: they stay who they were) */
+        for (int i = 0; i < n && !s; i++) if (is_selected(c, m[i]) && is_alive(c, m[i])) { if (owner(m[i]) > 1) theirs = theirs ? theirs : m[i]; else s = m[i]; }
         if (!s && theirs) {                                          /* picked the one another player has: they change places */
             Player *q = &players[owner(theirs) - 1]; uint32_t mine = P->go; P = q; takes(c, mine); P = &players[0]; s = theirs;
         }
@@ -669,10 +670,15 @@ static int buttons(Ctx *c, int state, uint32_t *m, int n)
         if (hit[11] && !first) { window.who = ME; window.at = now; select_only(c, hero, m, n); pad_state.want_inventory++; LOG("player %d looks into the bags\n", ME + 1); }
     }
     face(c, hero, now);
+    if (IN.pulling && P->down[13]) { P->down[13] = 2; up[13] = 0; }   /* it was for the camera's distance */
     if (up[13] && now - P->since[13] < 0.5) { static const char *const names[] = {"The game's view", "Over the shoulder", "First person"}; uint32_t g[PLAYERS]; if (play_heroes(g) > 2) say("One picture for everybody"); else say("%s", names[view_next()]); }
     if (first) {
-        if (P->down[13] == 1 && now - P->since[13] > 0.5) {
-            P->down[13] = 2; ext_thiscall(c, 0x4eba6bu, rt_r32(G_MEM, 0x7a0608u), 0, 0); P->played = hero; say(n > 1 ? "The whole party" : "Nobody else is here");
+        static int told; if (P->down[13] != 1) told = 0;
+        else if (!told && now - P->since[13] >= 0.5) { told = 1; char nm[48]; name_of(c, hero, nm, sizeof nm); if (sel > 1) say("Let go: only %s", nm); else if (n > 1) say("Let go: the whole party"); }
+        if (up[13] && now - P->since[13] >= 0.5) {                   /* on letting go: until then it can still be for the camera */
+            P->played = hero;
+            if (sel > 1) { char nm[48]; select_only(c, hero, m, n); name_of(c, hero, nm, sizeof nm); say("Only %s", nm); }
+            else { ext_thiscall(c, 0x4eba6bu, rt_r32(G_MEM, 0x7a0608u), 0, 0); say(n > 1 ? "The whole party" : "Nobody else is here"); }
         }
     }
     /* a button that stays down goes on: with the next thing on the ground, with the spell */

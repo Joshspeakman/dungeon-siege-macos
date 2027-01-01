@@ -15,7 +15,7 @@
 //                up: the party's stance; held: orders     that way (runtime/win32/menus.c)
 //                down: collect loot
 //   L3           map                                      the same
-//   R3           next view; held: the whole party
+//   R3           next view; held: the whole party, and back to the one hero; held, with the left stick: the camera's distance
 //   Menu         pause; held: the game's menu             the same                         Escape
 //   View         inventory                                inventory
 //
@@ -211,6 +211,23 @@ static void pad_joins(int state)                         // a controller nobody 
         }
     }
 }
+// The right stick held in makes the left one the camera's distance: over the shoulder, and in the game's own view (a zoom).
+// A walking stick that was pushed before goes on walking for a moment, so that a press in passing still changes the view, and
+// after it the hero stands until the stick has been let go.
+static void pad_pull(int k, uint32_t raw, int can, float *x, float *y)
+{
+    static struct { double at; int on, rest; } pulls[PLAYERS]; volatile PadPlayer *p = &pad_state.p[k]; double now = CACurrentMediaTime();
+    if (!can) { pulls[k].at = 0; pulls[k].on = p->pulling = 0; p->pull = 0; return; }
+    int in = (raw & PAD_RS) != 0, out = *x || *y;
+    if (!in) { pulls[k].at = 0; if (!out) pulls[k].on = 0; }
+    else {
+        if (!pulls[k].at) { pulls[k].at = now; pulls[k].rest = 0; }
+        if (!out) pulls[k].rest = 1;                                     // from its middle it is meant for the camera
+        if (out && now - pulls[k].at > (pulls[k].rest ? 0.12 : 0.35)) pulls[k].on = 1;
+    }
+    p->pull = in && pulls[k].on ? pad_curve(*y) : 0; p->pulling = in && pulls[k].on;
+    if (pulls[k].on || (in && pulls[k].rest)) *x = *y = 0;
+}
 // another player: in the world the buttons are counted for their character; elsewhere they add to the first player's
 static void pad_other(int k, int state, int turned, PadIn *all)
 {
@@ -219,14 +236,15 @@ static void pad_other(int k, int state, int turned, PadIn *all)
     slot_mask[k] &= in.raw; float len = sqrtf(in.lx * in.lx + in.ly * in.ly), rlen = sqrtf(in.rx * in.rx + in.ry * in.ry);
     p->turn = p->look = p->zoom = 0;
     if (state != 1) {
-        p->x = p->y = 0; p->held = 0; slot_menu[k] = 0; all->raw |= in.raw & ~slot_mask[k];
+        p->x = p->y = 0; pad_pull(k, 0, 0, NULL, NULL); p->held = 0; slot_menu[k] = 0; all->raw |= in.raw & ~slot_mask[k];
         if (len > sqrtf(all->lx * all->lx + all->ly * all->ly)) { all->lx = in.lx; all->ly = in.ly; }
         if (rlen > sqrtf(all->rx * all->rx + all->ry * all->ry)) { all->rx = in.rx; all->ry = in.ry; }
         return;
     }
-    p->held = in.raw; p->x = len > 0.22f ? in.lx : 0; p->y = len > 0.22f ? in.ly : 0;
+    float wx = len > 0.22f ? in.lx : 0, wy = len > 0.22f ? in.ly : 0; pad_pull(k, in.raw, pad_state.split && p->view != 2 && !(in.raw & PAD_A), &wx, &wy);
+    p->held = in.raw; p->x = wx; p->y = wy;
     if (pad_state.split) {                                               // their own half of the screen, and their own camera
-        float up = pad_curve(in.ry); p->turn = pad_curve(in.rx); p->look = p->view ? up : 0; p->zoom = p->view || fabsf(in.ry) < 1.3f * fabsf(in.rx) ? 0 : up;
+        float up = pad_curve(in.ry); p->turn = pad_curve(in.rx); p->look = p->view ? up : 0; p->zoom = p->view || fabsf(in.ry) < 1.3f * fabsf(in.rx) ? 0 : up; if (p->pulling && !p->view) p->zoom = p->pull;
     } else if (rlen > 0.22f && sqrtf(all->rx * all->rx + all->ry * all->ry) < 0.22f && !(all->raw & PAD_LB)) { all->rx = in.rx; all->ry = in.ry; }
     if (hit & PAD_MENU) slot_menu[k] = now;
     if (slot_menu[k] && (in.raw & PAD_MENU) && !(in.raw & PAD_VIEW) && now - slot_menu[k] > 0.8) { pad_leave(k); pad_sort(); return; }
@@ -281,7 +299,8 @@ static void pad_tick(int here, double dt)
     prev = raw; pad_state.p[0].held = raw;
 
     // the left stick walks in the world and the right one is the camera; elsewhere both move the pointer
-    if (state == 1 && len > 0.22f) { pad_state.p[0].x = lx; pad_state.p[0].y = ly; } else pad_state.p[0].x = pad_state.p[0].y = 0;
+    float wx = state == 1 && len > 0.22f ? lx : 0, wy = state == 1 && len > 0.22f ? ly : 0;
+    pad_pull(0, raw, state == 1 && pad_state.view != 2 && !pad_state.pointer && !(raw & PAD_A), &wx, &wy); pad_state.p[0].x = wx; pad_state.p[0].y = wy;
     float sx = rx, sy = ry; if (state != 1 && len > rlen) { sx = lx; sy = ly; }
     float px = pad_curve(sx), py = pad_curve(sy);
     pad_state.point_x = state == 4 ? sx : 0; pad_state.point_y = state == 4 ? sy : 0;
@@ -293,6 +312,7 @@ static void pad_tick(int here, double dt)
         pad_state.turn = px;
         pad_state.look = pad_state.view ? py : 0;
         pad_state.zoom = pad_state.view || fabsf(ry) < 1.3f * fabsf(rx) ? 0 : py;   // the game's own view: up and down zooms, unless it is more of a turn
+        if (pad_state.p[0].pulling && !pad_state.view) pad_state.zoom = pad_state.p[0].pull;
         return;
     }
     pad_state.look = pad_state.zoom = pad_state.turn = 0;

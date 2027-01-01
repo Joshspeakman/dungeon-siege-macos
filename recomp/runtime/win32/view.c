@@ -42,10 +42,13 @@ typedef struct { V3 at, dir; float far; } Shot;                      /* a camera
 static const struct { float back, side, rise, pitch, low, high; } views[VIEWS] = {
     {0}, {4.0f, 0.70f, 0.28f, -0.18f, -1.05f, 0.75f}, {0, 0, 0, -0.06f, -1.25f, 1.25f}};   /* metres behind, beside and above the eyes; radians up */
 
+#define PULL_IN -0.75f                                               /* 1.9 m behind the hero; */
+#define PULL_OUT 1.1f                                                /* 12 m */
 typedef struct {                                                     /* a player's camera */
     int view, on, glide_due;                                         /* the chosen one; it was drawn last frame; a glide is to start */
     uint32_t hero, hero_node; V3 heading;                            /* whom it follows, and its direction, in that node's space */
     float pitch, eyes, step, out, turned, tilt;                      /* step: how far its smoothed height is above the ground it stands on; out: how much of its distance the walls leave it */
+    float pull, pulled;                                              /* over the shoulder: how far the player has moved it, as a power of e, and how fast they do */
     float far, lean, in, wide;                                         /* in half a screen: the player's own distance in the game's view, how much more steeply it looks down for rock in the way and how much of the distance that leaves, and how wide it sees (1: as the whole screen) */
     Place foot;                                                      /* where the hero stood last frame */
     double glide_at; float from_far, drawn_far; Place from[3];       /* a glide's start: camera, a point 1 m ahead of it, and the hero then */
@@ -172,7 +175,7 @@ static float eye_height(Ctx *c, uint32_t aspect)                     /* of the h
 static Shot own_shot(Ctx *c, V3 stands, double dt)
 {
     const V3 none = {0, 0, 0}, up = {0, 1, 0}; V3 f = unit(turn_out(c, V->hero_node, V->heading)), r = {-f.z, 0, f.x}, look = mad(mad(none, f, cosf(V->pitch)), up, sinf(V->pitch)), eye = mad(stands, up, V->eyes);
-    float size = V->eyes / 1.65f, side = views[V->view].side * size, back = views[V->view].back * size;
+    float size = V->eyes / 1.65f, side = views[V->view].side * size, back = views[V->view].back * size * (V->view == VIEW_SHOULDER ? expf(V->pull) : 1);
     if (!(back > 0)) { V->out = 0; return (Shot){eye, look, 0.3f}; }
     const float room = 0.3f;                                         /* kept free beyond the camera: what it draws begins a little ahead of it, and is wider than it */
     V3 a = mad(eye, up, views[V->view].rise * size); float k = reach(c, a, mad(a, r, side + room)) * (side + room) - room;
@@ -282,7 +285,8 @@ static Shot cam_shot(Ctx *c, uint32_t cam, uint32_t go, Shot game, uint32_t ref,
     if (own && me) V->turned += p->turn * camera_speed * (float)dt;        /* the first player's goes through the game (hooks.c) */
     f.y = 0; f = unit(f); float ct = cosf(V->turned), st = sinf(V->turned); if (V->view || own) f = (V3){f.x * ct - f.z * st, 0, f.x * st + f.z * ct}; V->turned = 0;
     V->hero_node = under = now_foot.node; V->heading = turn_in(c, V->hero_node, f);
-    V->tilt += ((me ? p->look : pad_state.look) - V->tilt) * (float)(1 - exp(-dt / 0.03)); if (V->view) V->pitch = fmaxf(views[V->view].low, fminf(views[V->view].high, V->pitch + V->tilt * 1.7f * (float)dt));
+    V->tilt += ((me ? p->look : pad_state.look) - V->tilt) * (float)(1 - exp(-dt / 0.03)); V->pulled += ((V->view == VIEW_SHOULDER ? p->pull : 0) - V->pulled) * (float)(1 - exp(-dt / 0.06)); V->pull = fmaxf(PULL_IN, fminf(PULL_OUT, V->pull - V->pulled * 1.3f * (float)dt));
+    if (V->view) V->pitch = fmaxf(views[V->view].low, fminf(views[V->view].high, V->pitch + V->tilt * 1.7f * (float)dt));
     Shot s = V->view ? own_shot(c, h, dt) : own ? classic_shot(c, game, h, f, me ? p->zoom : (float)pad_state.zoom, dt) : game; double t = (now - V->glide_at) / GLIDE;
     if (t < 1) {
         float k = (float)(t * t * (3 - 2 * t)); V3 moved = sub(h, of(c, &V->from[2])), a = of(c, &V->from[0]), d = sub(of(c, &V->from[1]), a);
