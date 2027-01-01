@@ -241,7 +241,8 @@ fingers forward or back zooms, and sliding them left or right turns the camera. 
 A controller works too: it walks, targets the nearest enemy, casts, gives the companions orders, and has two more camera
 views, over the shoulder and first person. Its D-pad goes through the menus and windows, and it rumbles with blows and
 shaking ground. Up to four players can share the screen, each with a controller and a
-character of the party, and can join or leave at any time. A player who joins when nobody is free makes a new character.
+character of the party, and can join or leave at any time. For two players the screen splits when they walk apart or pick
+different camera views, and joins again when they meet. A player who joins when nobody is free makes a new character.
 The buttons are listed in [docs/CONTROLLER.md](docs/CONTROLLER.md).
 
 A new single-player game offers the characters of the multiplayer game too: the dwarf and the skeleton, and in Legends of

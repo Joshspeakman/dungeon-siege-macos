@@ -12,6 +12,8 @@ typedef struct {
     float x, y;             /* host: the walking stick, -1..1, y up; 0 while it moves the pointer */
     uint32_t press[16];     /* host: how often each button (bit k of PAD_*) has gone down in the world or with the orders open */
     uint32_t held;          /* host: the buttons that are down */
+    float turn, look, zoom; /* host: another player's right stick in their half of the screen, as PadState's are the first one's */
+    int view;               /* game: their camera, as PadState.view */
 } PadPlayer;
 enum { SHOCKS = 16 };
 typedef struct {            /* what a player's hands feel (rumble.c): the last SHOCKS of them, the newest at n - 1 */
@@ -39,8 +41,10 @@ typedef struct {
     uint32_t nav[4];        /* host: how often the D-pad was pressed for that: up, down, left, right */
     uint32_t to;            /* game: one more each time the pointer is to be moved by by_x, by_y (game pixels) */
     int by_x, by_y;
+    int trades;             /* game: a shop is open: Y buys and sells */
     int lists;              /* game: the open window may hold a list (journal, load and save, options): the triggers scroll it */
     int view;               /* game: the camera, 0 the game's own, 1 over the shoulder, 2 the hero's eyes */
+    int split;              /* game: two players have half a screen each, the first one the left (1) or the right (2): every right stick is its player's own */
     PadShocks shocks[PLAYERS];   /* game */
     float ground;           /* game: how much the ground shakes, 0..1, for everybody */
     double seen;            /* game: when in_game was last written (CLOCK_MONOTONIC seconds) */

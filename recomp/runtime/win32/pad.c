@@ -367,23 +367,26 @@ static void stop(Ctx *c, int who, const uint32_t *m, int n, double now)
     }
     let_go(who);
 }
-/* Several players share one picture (view.c), so nobody walks away from the others farther than fits in it: that part of
- * the way is taken out, and what is left goes along the edge. 0: nothing is left */
+/* Three and four players share one picture (view.c), so nobody walks away from the others farther than fits in it: that part of
+ * the way is taken out, and what is left goes along the edge. 0: nothing is left.
+ * Two have half a screen each when they part, and stay within the ground the game keeps loaded for both as one piece. */
 #define TOGETHER 19.0f
+#define WITHIN 90.0f
 static int stay_near(Ctx *c, int who, uint32_t go, V3 *d)
 {
-    uint32_t o[PLAYERS]; int n = view_shared() ? play_heroes(o) : 0; if (n < 2) return 1;
+    uint32_t o[PLAYERS]; int n = play_heroes(o); float most = view_shared() ? TOGETHER : WITHIN; if (n < 2) return 1;
     V3 h = world(c, go_pos(c, go));
     for (int i = 0; i < n; i++) {
         if (o[i] == go) continue;
         V3 e = sub(h, world(c, go_pos(c, o[i]))); e.y = 0; float far = len2(e), out = far > 0.1f ? dot2(*d, e) / far : 0;
-        if (far > TOGETHER && out > 0) *d = mad(*d, e, -out / far);
+        if (far > most && out > 0) *d = mad(*d, e, -out / far);
     }
     float l = len2(*d); if (l < 0.35f) { static double said; if (now_s() - said > 4) { said = now_s(); play_say(who, "Too far from the others"); } return 0; }
     d->x /= l; d->z /= l; return 1;
 }
 static void walk(Ctx *c, int who, const uint32_t *m, int n, double now)
 {
+    view_for(who);
     float x = pad_state.p[who].x, y = pad_state.p[who].y, l = sqrtf(x * x + y * y); uint32_t g[16]; int ng; V3 f;
     if (l < 0.01f || play_stands(who) || !(ng = play_group(c, who, m, n, g))) { sticks[who].ordered = 0; if (sticks[who].walking) stop(c, who, m, n, now); return; }
     x /= l; y /= l;
@@ -473,13 +476,15 @@ static int menu_open(Ctx *c)                                         /* 0: none;
         {"button_ok", "options_bindings"}, {"background", "backend_dialog"}, {"button_confirm", "gold_transfer"}, {"defeat_background", "defeat_menu"},
         {"dialog_box_eg_bg", "end_game"}, {"button_close", "lore_book"}, {"button_stat_okay", "hire_stats"}};
     uint32_t shell = rt_r32(G_MEM, 0x7a065cu); if (!shell) return 0;
-    const char *open = 0; int beside = 0;
-    for (size_t i = 0; i < sizeof windows / sizeof *windows && !open; i++) {
+    const char *open = 0; int beside = 0, trades = 0;
+    for (size_t i = 0; i < sizeof windows / sizeof *windows; i++) {
+        int shop = !strcmp(windows[i][1], "store"); if (open && !shop) continue;   /* (it is open beside the bags) */
         uint32_t n = gpstr(c, windows[i][1]);
         if (!(ext_thiscall(c, FX("?IsInterfaceVisible@UIShell@@QAE_NABV?$gpbstring@DU?$char_traits@D@std@@V?$allocator@D@2@@@@Z"), shell, 1, &n) & 0xff)) continue;
         uint32_t a[2] = {gstr_perm(windows[i][0]), gstr_perm(windows[i][1])}, w = ext_thiscall(c, 0x6e06d3u, shell, 2, a);   /* UIShell::FindUIWindow */
-        if (w && (ext_thiscall(c, FX("?GetVisible@UIWindow@@QBE_NXZ"), w, 0, 0) & 0xff)) { open = windows[i][1]; beside = i < 6; }
+        if (w && (ext_thiscall(c, FX("?GetVisible@UIWindow@@QBE_NXZ"), w, 0, 0) & 0xff)) { trades |= shop; if (!open) { open = windows[i][1]; beside = i < 6; } }
     }
+    pad_state.trades = trades;
     static const char *was; if (was != open) { was = open; LOG("window open: %s\n", open ? open : "(none)"); }
     return open ? beside ? 1 : 2 : 0;
 }
@@ -519,7 +524,7 @@ static void frame(Ctx *c)
         pad_state.lists = menu == 2;
         state = play_frame(c, state, m, n);
         for (int who = 0; who < PLAYERS; who++) {
-            if (state == 1 && (!who || pad_state.p[who].joined)) walk(c, who, m, n, now);
+            if (state == 1 && (!who || pad_state.p[who].joined)) walk(c, who, m, n, now), view_for(0);
             else if (sticks[who].walking && n) stop(c, who, m, n, now);
             else let_go(who);
         }

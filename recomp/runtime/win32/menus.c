@@ -101,8 +101,9 @@ static int next(int l, int t, int r, int b, uint32_t w, int row, int dx, int dy)
         float ahead, aside, off, size;                               /* the gap to it, how far it is beside the way, and between the middles; what may overlap */
         int sl = s->l, st = s->t, sr = s->r, sb = s->b;              /* from elsewhere the bags are one big thing, whatever lies in them: into them first, then to the nearest */
         if (s->w != w && W(s->w + KIND) == GRID) { if (dx) { st = (int)W(s->w + TOP); sb = (int)W(s->w + BOTTOM); } else { sl = (int)W(s->w + LEFT); sr = (int)W(s->w + RIGHT); } }
-        if (dy) { ahead = dy > 0 ? (float)(s->t - b) : (float)(t - s->b); aside = fmaxf(0, fmaxf((float)(sl - r), (float)(l - sr))); off = fabsf((float)(s->l + s->r - l - r) / 2); size = fminf((float)(b - t), (float)(s->b - s->t)); if ((s->t + s->b - t - b) * dy <= 2) continue; }
-        else    { ahead = dx > 0 ? (float)(s->l - r) : (float)(l - s->r); aside = fmaxf(0, fmaxf((float)(st - b), (float)(t - sb))); off = fabsf((float)(s->t + s->b - t - b) / 2); size = fminf((float)(r - l), (float)(s->r - s->l)); if ((s->l + s->r - l - r) * dx <= 2) continue; }
+        if (dy) { ahead = dy > 0 ? (float)(s->t - b) : (float)(t - s->b); aside = fmaxf(0, fmaxf((float)(sl - r), (float)(l - sr))); off = fabsf((float)(sl + sr - l - r) / 2) + 0.1f * fabsf((float)(s->l + s->r - l - r) / 2); size = fminf((float)(b - t), (float)(s->b - s->t)); if ((s->t + s->b - t - b) * dy <= 2) continue;
+                  if (w && W(w + KIND) == LISTBOX && s->w != w) off = fabsf((float)(sl - l)); }   /* from a list to the first button below it, the one that loads or saves, and not to the middle one, which deletes */
+        else    { ahead = dx > 0 ? (float)(s->l - r) : (float)(l - s->r); aside = fmaxf(0, fmaxf((float)(st - b), (float)(t - sb))); off = fabsf((float)(st + sb - t - b) / 2) + 0.1f * fabsf((float)(s->t + s->b - t - b) / 2); size = fminf((float)(r - l), (float)(s->r - s->l)); if ((s->l + s->r - l - r) * dx <= 2) continue; }
         if (ahead < -0.35f * size - 2) continue;
         float d = fmaxf(0, ahead) + 2.5f * aside + 0.15f * off; if (d < least) { least = d; best = i; }
     }

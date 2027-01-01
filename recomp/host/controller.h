@@ -7,7 +7,7 @@
 //   right stick  the camera: turn, and zoom or look       pointer                          pointer
 //   A            attack, talk, open, pick up; held: aim   left click                       left click
 //   B            melee or ranged weapon                   Escape                           Escape
-//   X, Y         first spell, second spell                X: right click                   X: right click
+//   X, Y         first spell, second spell                X: right click; Y: buy, sell     X: right click
 //   LB, RB       previous, next target                    previous, next character
 //   LB held      the right stick moves the pointer, A and X click
 //   LT, RT       health potion, mana potion               zoom; scroll in windows with lists
@@ -25,7 +25,7 @@
 //
 // More players: another controller joins in the world with A or Menu and gets a character of the party that nobody plays.
 // Its Menu, held, leaves again, and so does switching it off. In the world it has the buttons above for its own character;
-// the camera is everybody's (the first player's stick goes first), and in windows and menus all the controllers move the one pointer.
+// two have half the screen and a camera each when they part or pick different views, three and four share one picture (view.c), and in windows and menus all the controllers move the one pointer.
 //
 // Rumble: runtime/win32/rumble.c says what is felt, rumble.h plays it.
 //
@@ -85,7 +85,7 @@ static void pad_click(int right, int down)
 }
 static float pad_curve(float v) { float a = fabsf(v); if (a < 0.15f) return 0; a = (a - 0.15f) / 0.85f; return copysignf(a * a, v); }
 
-enum { DO_NOTHING, DO_KEY, DO_CLICK, DO_RCLICK };
+enum { DO_NOTHING, DO_KEY, DO_CLICK, DO_RCLICK, DO_TRADE };
 static struct { uint8_t what, vk; } pad_down[16];       // what each button is holding down (let go the same way, whatever opened since)
 static void pad_press(int b, uint32_t bit, int state)
 {
@@ -101,6 +101,7 @@ static void pad_press(int b, uint32_t bit, int state)
     if (state != 1 && pad_state.stops && (bit & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT))) { pad_state.nav[b - 6]++; return; }   // to the next thing in the menu that way (menus.c)
     if (bit == PAD_A) { pad_down[b].what = DO_CLICK; pad_click(0, 1); return; }
     if (bit == PAD_X) { pad_down[b].what = DO_RCLICK; pad_click(1, 1); return; }
+    if (bit == PAD_Y && state == 2 && pad_state.trades) { pad_down[b].what = DO_TRADE; pad_key(0x11, 1); pad_click(0, 1); return; }   // Ctrl and a click: bought, or sold, at once
     if ((bit & (PAD_LT | PAD_RT)) && state != 1) return;
     if ((bit & (PAD_LB | PAD_RB)) && state != 2) return;                 // (with a window open they show the next character's)
     if (bit == PAD_B || (bit == PAD_MENU && !state)) vk = 0x1b;
@@ -110,7 +111,7 @@ static void pad_press(int b, uint32_t bit, int state)
 static void pad_release(int b)
 {
     if (pad_down[b].what == DO_KEY) pad_key(pad_down[b].vk, 0);
-    else if (pad_down[b].what) pad_click(pad_down[b].what == DO_RCLICK, 0);
+    else if (pad_down[b].what) { pad_click(pad_down[b].what == DO_RCLICK, 0); if (pad_down[b].what == DO_TRADE) pad_key(0x11, 0); }
     pad_down[b].what = DO_NOTHING;
 }
 // The stick's pointer in the world. In the outer 2% of the screen the game turns the camera for as long as the pointer is
@@ -124,7 +125,7 @@ static void pad_point(double dx, double dy)             // in game pixels, y dow
     float x = fmaxf(-PAD_EDGE, fminf(PAD_EDGE, pad_px + (float)(dx * 2 / mw))), y = fmaxf(-PAD_EDGE, fminf(PAD_EDGE, pad_py - (float)(dy * 2 / mh)));
     rel_motion((x - pad_px) * mw / 2, (pad_py - y) * mh / 2); pad_px = x; pad_py = y;
 }
-static void pad_middle(void) { uint32_t mw, mh; dsr_mode_size(&mw, &mh); pad_moved = 0; pad_point(-pad_state.at_x * mw / 2, pad_state.at_y * mh / 2); }
+static void pad_middle(void) { float x = pad_state.split == 1 ? -0.5f : pad_state.split ? 0.5f : 0; uint32_t mw, mh; dsr_mode_size(&mw, &mh); pad_moved = 0; pad_point((x - pad_state.at_x) * mw / 2, pad_state.at_y * mh / 2); }   // of their half, when they have one
 // ---------------------------------------------------------------- whose controller is which
 typedef struct { GCController *gc; int test; } PadSource;   // a real one, or the test-th scripted one (1..)
 typedef struct { float lx, ly, rx, ry; uint32_t raw; } PadIn;
@@ -216,6 +217,7 @@ static void pad_other(int k, int state, int turned, PadIn *all)
     volatile PadPlayer *p = &pad_state.p[k]; PadIn in = pad_read(slots[k], slot_prev[k]); double now = CACurrentMediaTime();
     uint32_t hit = in.raw & ~slot_prev[k], up = slot_prev[k] & ~in.raw; slot_prev[k] = in.raw; if (turned) slot_mask[k] |= in.raw;
     slot_mask[k] &= in.raw; float len = sqrtf(in.lx * in.lx + in.ly * in.ly), rlen = sqrtf(in.rx * in.rx + in.ry * in.ry);
+    p->turn = p->look = p->zoom = 0;
     if (state != 1) {
         p->x = p->y = 0; p->held = 0; slot_menu[k] = 0; all->raw |= in.raw & ~slot_mask[k];
         if (len > sqrtf(all->lx * all->lx + all->ly * all->ly)) { all->lx = in.lx; all->ly = in.ly; }
@@ -223,7 +225,9 @@ static void pad_other(int k, int state, int turned, PadIn *all)
         return;
     }
     p->held = in.raw; p->x = len > 0.22f ? in.lx : 0; p->y = len > 0.22f ? in.ly : 0;
-    if (rlen > 0.22f && sqrtf(all->rx * all->rx + all->ry * all->ry) < 0.22f && !(all->raw & PAD_LB)) { all->rx = in.rx; all->ry = in.ry; }
+    if (pad_state.split) {                                               // their own half of the screen, and their own camera
+        float up = pad_curve(in.ry); p->turn = pad_curve(in.rx); p->look = p->view ? up : 0; p->zoom = p->view || fabsf(in.ry) < 1.3f * fabsf(in.rx) ? 0 : up;
+    } else if (rlen > 0.22f && sqrtf(all->rx * all->rx + all->ry * all->ry) < 0.22f && !(all->raw & PAD_LB)) { all->rx = in.rx; all->ry = in.ry; }
     if (hit & PAD_MENU) slot_menu[k] = now;
     if (slot_menu[k] && (in.raw & PAD_MENU) && !(in.raw & PAD_VIEW) && now - slot_menu[k] > 0.8) { pad_leave(k); pad_sort(); return; }
     if ((up & PAD_MENU) && slot_menu[k]) { slot_menu[k] = 0; pad_tap(pad_binding("game_pause", 0x20)); }

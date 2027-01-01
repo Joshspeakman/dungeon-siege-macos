@@ -83,6 +83,7 @@ void w32_camera_turn(double points)
 static void camera_turn(Ctx *c)
 {
     float dt = gf(c->ebp + 8); if (!(dt > 0)) return;                /* a camera being placed, not a frame */
+    extern float camera_speed; { uint32_t in = rt_r32(G_MEM, 0x7a0608u); camera_speed = gf(c->ebx + 0x50u) * (in && rt_r8(G_MEM, in + 0x53u) ? -1 : 1); }
     pthread_mutex_lock(&turn_lock);
     if (turn_left != 0 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - turn_at > 500000000ull) turn_left = 0;   /* slid while no camera was running */
     double t = fabs(turn_left) < 0.0005 ? turn_left : turn_left * (1 - exp(-dt / 0.03)); turn_left -= t;   /* spread over the next frames: slides arrive less often than frames */

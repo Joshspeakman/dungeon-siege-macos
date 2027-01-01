@@ -49,6 +49,7 @@ A spell for enemies goes to the target. A healing or helping spell goes to the p
 | D-pad | Moves the pointer to the next button, line or item that way. Held, it goes on. Left and right move a slider |
 | Either stick | Moves the pointer |
 | A, X | Left click, right click |
+| Y | In a shop: buys the thing under the pointer, or sells it from the bags |
 | B | Escape: closes the window |
 | LT, RT | Zoom out, in; scroll in the journal, load, save and options windows |
 | LB, RB | With the inventory or another window open: the previous, next party member |
@@ -97,7 +98,7 @@ order and press A. D-pad left and right choose between everybody and one compani
 
 ## More players at one screen
 
-Up to four players, each with a controller, play in the same picture. Each one has a character of the party. It works in a
+Up to four players, each with a controller, play on the same screen. Each one has a character of the party. It works in a
 single-player game, from its first minute on, and needs no setting.
 
 - **Join:** press A or Menu on another controller while the game is being played. It takes the next character nobody plays.
@@ -131,10 +132,21 @@ health is for one player. With more there are only the rings, and everybody's ow
 - LT and RT are for the player's own character. The first player's are also for the companions nobody plays.
 - Companions nobody plays are shared out: each guards one of the players.
 - View opens the player's own inventory. While a window or menu is open, all the controllers move the one pointer.
-- The camera is the game's view for everybody. It moves back as the players spread out, looks down more steeply where rock
-  is in the way, and stops a player who would leave the picture. Any right stick turns it, and the first player's goes
-  first. The closer views come back when one player is left.
-- LB held for the pointer, the zoom, and right stick pressed belong to the first player.
+- LB held for the pointer belongs to the first player.
+
+**Two players** share one picture while they are close together and both use the game's view. When they are more than 13 m
+apart, or one of them picks another view, the screen splits in two, and each has a camera of their own: the right stick
+turns and zooms it, and right stick pressed changes the view for that player alone. The player who is further left gets
+the left half. Within 10 m of each other, both in the game's view, they share one picture again. They can be up to 90 m
+apart. Windows, the portraits and the compass are there once, over both halves. A cutscene has the whole screen.
+
+**Three and four players** always share one picture, in the game's view. The camera moves back as they spread out, looks
+down more steeply where rock is in the way, and stops a player who would leave the picture. Any right stick turns it, and
+the first player's goes first. The other views come back when two players are left.
+
+**Shops.** The gold is the party's, and every character has their own bags. The shop opens with the bags of the player who
+started the conversation, and what is bought goes there. Y on a thing in the shop buys it, and Y on a thing in the bags
+sells it. LB and RB show another character's bags.
 
 A save made while several play is an ordinary save. After loading, the controllers that had joined still play.
 
@@ -170,8 +182,9 @@ another order while walking, the walk waits until that is done or the stick is t
   players and of aiming are drawn by the same function of the game, called again with other colors and another list. An
   order for a player whose character isn't selected goes through the same functions with the game's list of selected
   characters swapped for the length of the call.
-- `recomp/runtime/win32/view.c` has the two views and the shared one. Right before a frame is drawn the game's camera is put in our
-  place, and it is put back as soon as the frame is drawn, before the game does anything else.
+- `recomp/runtime/win32/view.c` has the views, the shared one and the two halves. Right before a frame is drawn the game's camera is put in our
+  place, and it is put back as soon as the frame is drawn, before the game does anything else. For two halves the world is
+  drawn twice in one frame, each time with that player's camera, into that half of the screen (`ddraw.c`).
 - `recomp/host/pad_hud.h` draws the names, the messages and the orders panel over the game. They are put together from the
   game's own frames, buttons, lamps, life bar and letters, read from its `Objects.dsres`, at the size of its own windows.
 - `recomp/runtime/win32/creator.c` has the new character. The game's own character screen (`UICharacterSelect`) is made a

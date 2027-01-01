@@ -15,15 +15,23 @@
  * When more than one plays (play.c) there is one picture for all: the game's own direction, looking at the middle between
  * the characters, from as far away as it takes to have them all in it.
  *
+ * Two players get a half of the screen each when they walk apart, or when one of them takes one of the closer views, and one
+ * picture again when they are back together. Each has a camera of their own then (Cam), with its own direction, distance and
+ * view. The halves begin as the two halves of the one picture and glide apart, and come together the same way. The first
+ * half is the frame the game draws anyway, its camera told that the picture is half as wide. The second is drawn right
+ * after the world and before the interface (the virtual call on SiegeEngine+0x8c), with the piece of the world that is
+ * loaded round that character (every member of the party has one, SiegeEngine+0xc8) as the one that counts.
+ *
  * With no controller connected none of this runs. */
 #include "view.h"
 
-void play_draw(Ctx *c), play_drawn(Ctx *c);                          /* play.c */
+void play_draw(Ctx *c), play_drawn(Ctx *c), play_pointer(Ctx *c, int when);                          /* play.c */
+int play_who(uint32_t go); uint32_t play_go(int k);
+float camera_speed;                                                  /* hooks.c: the rotate keys', radians a second, with the game's option to turn the other way in its sign */
 int play_heroes(uint32_t *go);                                       /* play.c: the characters the players have, the first one's first */
 #define BEFORE_DRAW 0x648dbfu
 #define BEFORE_DRAW_AT 0x7244b0u
 #define SET_CAMERA 0x6617a2u                                         /* SiegeCamera: (place, target), both SiegePos */
-#define BLOCKED 0x663d72u                                            /* SiegeEngine: does the terrain cross the line from a to b? */
 #define NO_NODE() rt_r32(G_MEM, 0x7a687cu)
 #define GLIDE 0.45
 
@@ -34,13 +42,18 @@ typedef struct { V3 at, dir; float far; } Shot;                      /* a camera
 static const struct { float back, side, rise, pitch, low, high; } views[VIEWS] = {
     {0}, {4.0f, 0.70f, 0.28f, -0.18f, -1.05f, 0.75f}, {0, 0, 0, -0.06f, -1.25f, 1.25f}};   /* metres behind, beside and above the eyes; radians up */
 
-static int view, was_on, glide_due;                                  /* the chosen one; it was drawn last frame; a glide is to start */
-static uint32_t hero, hero_node; static V3 heading;                  /* whom it follows, and its direction, in that node's space */
-static float pitch, eyes, step, out, turned;                         /* step: how far its smoothed height is above the ground it stands on; out: how much of its distance the walls leave it */
-static Place foot;                                                   /* where the hero stood last frame */
-static double glide_at, last_t; static float from_far, drawn_far; static Place from[3];   /* a glide's start: camera, a point 1 m ahead of it, and the hero then */
-static Place drawn[2];                                               /* the camera of the last frame that was drawn, and a point 1 m ahead */
-static Place kept[2]; static uint32_t kept_cam, hidden, clickable;              /* the game's own place, to be put back; the hero (its goid) that isn't drawn, nor in the pointer's way, and its flag for that */
+typedef struct {                                                     /* a player's camera */
+    int view, on, glide_due;                                         /* the chosen one; it was drawn last frame; a glide is to start */
+    uint32_t hero, hero_node; V3 heading;                            /* whom it follows, and its direction, in that node's space */
+    float pitch, eyes, step, out, turned, tilt;                      /* step: how far its smoothed height is above the ground it stands on; out: how much of its distance the walls leave it */
+    float far, lean, in, wide;                                         /* in half a screen: the player's own distance in the game's view, how much more steeply it looks down for rock in the way and how much of the distance that leaves, and how wide it sees (1: as the whole screen) */
+    Place foot;                                                      /* where the hero stood last frame */
+    double glide_at; float from_far, drawn_far; Place from[3];       /* a glide's start: camera, a point 1 m ahead of it, and the hero then */
+    Place drawn[2]; float tx, ty;                                    /* the camera of the last frame that was drawn, and a point 1 m ahead; the tangents of half its angles */
+} Cam;
+static Cam cams[PLAYERS], *V = cams;                                 /* V: the one of the player who is seen to (view_for) */
+static double last_t;
+static Place kept[2]; static uint32_t kept_cam, hidden, clickable;   /* the game's own place, to be put back; the hero (its goid) that isn't drawn, nor in the pointer's way, and its flag for that */
 
 static V3 of(Ctx *c, const Place *p) { return world_of(c, p->node, p->x, p->y, p->z); }
 static uint32_t ref_node(void) { uint32_t eng = ENGINE(), p = eng ? rt_r32(G_MEM, eng + 0x38) : 0, n = p ? rt_r32(G_MEM, p) : 0; return n == NO_NODE() ? 0 : n; }
@@ -55,41 +68,93 @@ static V3 turn_in(Ctx *c, uint32_t node, V3 d)                      /* a directi
 static V3 turn_out(Ctx *c, uint32_t node, V3 d) { return sub(world_of(c, node, d.x, d.y, d.z), world_of(c, node, 0, 0, 0)); }
 
 static int shared; static uint32_t mates[PLAYERS]; static int nmates; static Place middle; static float apart;   /* more than one plays: they, the middle between them and how far away the camera is */
-int view_on(void) { return view && was_on && !shared; }
-int view_shared(void) { return shared && was_on; }
-int view_camera(Ctx *c, V3 *at, V3 *dir)
+static struct { int wanted, right; float blend; double at; } halves; /* two halves: they are to be there; the first player has the right one; 0 one picture .. 1 apart; when that changed */
+static int shared_was;
+#define SPLIT() (halves.blend > 0)
+#define SMOOTH(b) ((b) * (b) * (3 - 2 * (b)))
+static int halves_who(int i) { int k = play_who(mates[i]); return k < 0 ? i : k; }   /* whose the i-th character is */
+void view_for(int who) { V = &cams[who]; }
+int view_on(void) { return V->view && V->on && (!shared || SPLIT()); }
+int view_shared(void) { return shared && cams[0].on && nmates > 2; }
+int view_camera(Ctx *c, V3 *at, V3 *dir, float *tx, float *ty)
 {
-    if (!was_on || !drawn[0].node || drawn[0].node == NO_NODE()) return 0;
-    *at = of(c, &drawn[0]); *dir = unit(sub(of(c, &drawn[1]), *at)); return 1;
+    Cam *v = shared && !SPLIT() ? cams : V; if (!v->on || !v->drawn[0].node || v->drawn[0].node == NO_NODE()) return 0;
+    *at = of(c, &v->drawn[0]); *dir = unit(sub(of(c, &v->drawn[1]), *at)); *tx = v->tx; *ty = v->ty; return 1;
 }
 int view_heading(Ctx *c, V3 *fwd)
 {
-    if (!view_on() || !hero_node) return 0;
-    V3 f = turn_out(c, hero_node, heading); f.y = 0; if (len2(f) < 1e-4f) return 0;
+    if (!(view_on() || (SPLIT() && V->on)) || !V->hero_node) return 0;
+    V3 f = turn_out(c, V->hero_node, V->heading); f.y = 0; if (len2(f) < 1e-4f) return 0;
     *fwd = unit(f); return 1;
 }
-void view_turned(float radians) { if (view_on()) turned += radians; }
+void view_turned(float radians) { if (cams[0].on && (SPLIT() || (cams[0].view && !shared))) cams[0].turned += radians; }
+void view_turn(int who, double radians) { cams[who].turned += (float)radians; }
 int view_next(void)
 {
-    view = (view + 1) % VIEWS; if (view) pitch = views[view].pitch;
-    glide_due = 1; LOG("view %d\n", view); return view;
+    V->view = (V->view + 1) % VIEWS; if (V->view) V->pitch = views[V->view].pitch;
+    V->glide_due = 1; LOG("player %d: view %d\n", (int)(V - cams) + 1, V->view); return V->view;
 }
 
-/* how much of the way from a to b the terrain leaves free, 0..1. The engine stops at the first piece of terrain it finds in
- * the way, not always the nearest, so the rest is asked again until nothing is. */
-static float reach(Ctx *c, V3 a, V3 b)
+/* ---------------------------------------------------------------- what is in the way */
+static V3 turned_by(Ctx *c, uint32_t m, V3 v)                        /* a 3x3 matrix of the engine's times v */
 {
-    uint32_t ref = ref_node(), eng = ENGINE(); if (!ref) return 1;
-    uint32_t esp = c->esp, p = scratch(c, 32); float k = 1; w_v3(p, a); rt_w32(G_MEM, p + 12, ref); rt_w32(G_MEM, p + 28, ref);
-    for (int i = 0; i < 6 && k > 0.02f; i++) {
-        w_v3(p + 16, mad(a, sub(b, a), k)); uint32_t arg[2] = {p, p + 16}, at = c->esp;
-        if (!(ext_thiscall(c, BLOCKED, eng, 2, arg) & 0xff)) break;
-        float t = rt_rf32(G_MEM, at - 24);                            /* its local at [ebp-8]: how far along the line it was hit */
-        if (!(t >= 0 && t < 1)) { k = 0; break; }
-        k *= t;
-    }
-    c->esp = esp; return k;
+    uint32_t esp = c->esp, p = scratch(c, 24); w_v3(p, v); uint32_t a[2] = {p + 12, p}; ext_thiscall(c, 0x4817e3u, m, 2, a); v = r_v3(p + 12); c->esp = esp; return v;
 }
+static uint32_t ground(Ctx *c, uint32_t guid)                        /* SiegeNode: the piece of ground with that name, 0 when it isn't loaded */
+{
+    uint32_t esp = c->esp, p = scratch(c, 4), a = p; rt_w32(G_MEM, p, guid); uint32_t n = ext_thiscall(c, 0x66589du, ENGINE(), 1, &a); c->esp = esp; return n;
+}
+static int crosses(uint32_t box, V3 a, V3 d)                         /* the line from a to a + d, and a box {least, most} */
+{
+    float in = 0, out = 1, p[3] = {a.x, a.y, a.z}, v[3] = {d.x, d.y, d.z};
+    for (int i = 0; i < 3; i++) {
+        float lo = rt_rf32(G_MEM, box + 4 * (uint32_t)i) - 0.1f - p[i], hi = rt_rf32(G_MEM, box + 12 + 4 * (uint32_t)i) + 0.1f - p[i];
+        if (fabsf(v[i]) < 1e-5f) { if (lo > 0 || hi < 0) return 0; continue; }
+        float t0 = lo / v[i], t1 = hi / v[i]; if (t0 > t1) { float t = t0; t0 = t1; t1 = t; }
+        in = fmaxf(in, t0); out = fminf(out, t1); if (in > out) return 0;
+    }
+    return 1;
+}
+/* How much of the way from a to b is free of terrain, 0..1, from neighbour to neighbour as the engine's own test for it does
+ * (0x663d72), beginning with the piece of ground that a is over. What the game has faded out isn't in the way. *seen: free of what would be
+ * seen from b: the game draws one side of a surface only, so that one can look into rooms and through a rock one is behind. */
+static float sight(Ctx *c, uint32_t guid, V3 a, V3 b, float *seen)
+{
+    float any = 1, see = 1; uint32_t todo[96], n = ground(c, guid), esp = c->esp, p = scratch(c, 48); int have = 0; if (seen) *seen = 1; if (!n) return 1;
+    V3 o = world_of(c, guid, 0, 0, 0), at = r_v3(n + 0x48); a = mad(at, turned_by(c, n + 0x54, turn_in(c, guid, sub(a, o))), 1); b = mad(at, turned_by(c, n + 0x54, turn_in(c, guid, sub(b, o))), 1);
+    V3 d = sub(b, a); float len = sqrtf(dot(d, d)); if (len < 0.01f) { c->esp = esp; return 1; }
+    todo[have++] = n;
+    for (int i = 0; i < have; i++) {
+        n = todo[i]; if (!rt_r32(G_MEM, n + 0x10c) || !crosses(n + 0xb4, a, d)) continue;
+        if (!rt_r8(G_MEM, n + 0x14f) && rt_r32(G_MEM, n + 0xe8) > 127) {   /* +0x14f: it fades when the camera looks through it; +0xe8: how much there is of it */
+            V3 la = turned_by(c, n + 0x78, sub(a, r_v3(n + 0x48))), ld = turned_by(c, n + 0x78, d); float from = 0;
+            for (int j = 0; j < 8; j++) {
+                w_v3(p, mad(la, ld, from)); w_v3(p + 12, ld); rt_w32(G_MEM, p + 40, ~0u); uint32_t arg[5] = {p, p + 12, p + 24, p + 28, p + 40};
+                if (!(ext_thiscall(c, 0x676787u, n, 5, arg) & 0xff)) break;
+                float t = from + rt_rf32(G_MEM, p + 24); if (!(t >= from && t < 1)) break;
+                any = fminf(any, t); if (dot(r_v3(p + 28), ld) > 0) { see = fminf(see, t); break; }
+                from = t + 0.02f / len;
+            }
+        }
+        for (uint32_t q = rt_r32(G_MEM, n + 8), end = rt_r32(G_MEM, n + 12); q != end && have < 96; q += 4) {
+            uint32_t m = ground(c, rt_r32(G_MEM, rt_r32(G_MEM, q) + 0x34)); int k = 0; if (!m || !rt_r32(G_MEM, m + 0x108)) continue;
+            while (k < have && todo[k] != m) k++;
+            if (k == have) todo[have++] = m;
+        }
+    }
+    c->esp = esp; if (seen) *seen = see; return any;
+}
+static uint32_t under;                                               /* the piece of ground the one who is looked at stands on */
+static float reach(Ctx *c, V3 a, V3 b) { return sight(c, under, a, b, 0); }
+/* The game's view looks down more steeply when something is in the way: as little as gives a free line, or else one that
+ * nothing visible crosses, as in a room; or else the one that leaves the most. */
+typedef struct { float by, free, score; } Lean;
+static int leans(Lean *l, float by, float any, float seen)           /* 1: it gets no better */
+{
+    float score = any > 0.99f ? 3 : seen > 0.99f ? 2 : seen; if (score > l->score + 0.02f) *l = (Lean){by, seen, score};
+    return any > 0.99f;
+}
+
 static float eye_height(Ctx *c, uint32_t aspect)                     /* of the head bone above the ground */
 {
     uint32_t nema = aspect ? rt_r32(G_MEM, aspect + 0x38) : 0; float h = 0;
@@ -106,18 +171,19 @@ static float eye_height(Ctx *c, uint32_t aspect)                     /* of the h
 }
 static Shot own_shot(Ctx *c, V3 stands, double dt)
 {
-    const V3 none = {0, 0, 0}, up = {0, 1, 0}; V3 f = unit(turn_out(c, hero_node, heading)), r = {-f.z, 0, f.x}, look = mad(mad(none, f, cosf(pitch)), up, sinf(pitch)), eye = mad(stands, up, eyes);
-    float size = eyes / 1.65f, side = views[view].side * size, back = views[view].back * size;
-    if (!(back > 0)) { out = 0; return (Shot){eye, look, 0.3f}; }
+    const V3 none = {0, 0, 0}, up = {0, 1, 0}; V3 f = unit(turn_out(c, V->hero_node, V->heading)), r = {-f.z, 0, f.x}, look = mad(mad(none, f, cosf(V->pitch)), up, sinf(V->pitch)), eye = mad(stands, up, V->eyes);
+    float size = V->eyes / 1.65f, side = views[V->view].side * size, back = views[V->view].back * size;
+    if (!(back > 0)) { V->out = 0; return (Shot){eye, look, 0.3f}; }
     const float room = 0.3f;                                         /* kept free beyond the camera: what it draws begins a little ahead of it, and is wider than it */
-    V3 a = mad(eye, up, views[view].rise * size); float k = reach(c, a, mad(a, r, side + room)) * (side + room) - room;
+    V3 a = mad(eye, up, views[V->view].rise * size); float k = reach(c, a, mad(a, r, side + room)) * (side + room) - room;
     a = mad(a, r, k > 0 ? k : 0);
     k = (reach(c, a, mad(a, look, -(back + room))) * (back + room) - room) / back; if (k < 0.05f) k = 0.05f;
-    if (k < out) out = k; else out += (k - out) * (float)(1 - exp(-dt / 0.25));   /* in at once, out again slowly */
-    return (Shot){mad(a, look, -back * out), look, fmaxf(back * out, 0.3f)};
+    if (k < V->out) V->out = k; else V->out += (k - V->out) * (float)(1 - exp(-dt / 0.25));   /* in at once, V->out again slowly */
+    return (Shot){mad(a, look, -back * V->out), look, fmaxf(back * V->out, 0.3f)};
 }
 /* Everybody in one picture, from no nearer than the player has zoomed. */
 #define FARTHEST 30.0f
+#define NEAREST 5.0f
 static float fits(const V3 *p, int n, V3 m, V3 f, float tx, float ty, float need)   /* how far back that way they are all in the picture */
 {
     float g = len2(f); V3 r = {-f.z / g, 0, f.x / g}, u = {r.y * f.z - r.z * f.y, r.z * f.x - r.x * f.z, r.x * f.y - r.y * f.x};
@@ -131,10 +197,10 @@ static V3 tipped(V3 f, float by)                                     /* the same
 }
 static Shot shared_shot(Ctx *c, uint32_t cam, Shot game, double dt, int first)
 {
-    const V3 none = {0, 0, 0}; V3 p[PLAYERS], lo = {1e9f, 1e9f, 1e9f}, hi = {-1e9f, -1e9f, -1e9f}, f = game.dir; int n = 0; float g = len2(f); if (g < 1e-3f) return game;
+    const V3 none = {0, 0, 0}; uint32_t on[PLAYERS]; V3 p[PLAYERS], lo = {1e9f, 1e9f, 1e9f}, hi = {-1e9f, -1e9f, -1e9f}, f = game.dir; int n = 0; float g = len2(f); if (g < 1e-3f) return game;
     for (int i = 0; i < nmates; i++) {
         uint32_t at = go_pos(c, mates[i]); if (!at || rt_r32(G_MEM, at + 12) == NO_NODE()) continue;
-        V3 q = world(c, at); q.y += 1; p[n++] = q;
+        V3 q = world(c, at); q.y += 1; on[n] = rt_r32(G_MEM, at + 12); p[n++] = q;
         lo.x = fminf(lo.x, q.x); lo.y = fminf(lo.y, q.y); lo.z = fminf(lo.z, q.z); hi.x = fmaxf(hi.x, q.x); hi.y = fmaxf(hi.y, q.y); hi.z = fmaxf(hi.z, q.z);
     }
     if (!n) return game;
@@ -143,16 +209,28 @@ static Shot shared_shot(Ctx *c, uint32_t cam, Shot game, double dt, int first)
     m = mix(was, m, k); middle = place(m, ref_node());
     float w = (float)ext_thiscall(c, 0x661d74u, cam, 0, 0), h = (float)ext_thiscall(c, 0x661d9bu, cam, 0, 0), tx = tanf(rt_rf32(G_MEM, cam + 0x124) / 2), ty = w > 0 ? tx * h / w : tx, need, most = fmaxf(FARTHEST, game.far);
     /* rock between the camera and them: it looks down more steeply, as much as it takes */
-    static float lean; float best = 0, free = -1; V3 top = m; top.y = hi.y + 1;
+    static float lean; Lean l = {0, 1, -1};
     for (int i = 0; i < 6; i++) {
-        V3 t = tipped(f, 0.16f * (float)i); float d = fminf(fits(p, n, m, t, tx, ty, game.far), most), k = reach(c, top, mad(m, t, -(d + 0.6f)));
-        if (k > free + 0.02f) { free = k; best = 0.16f * (float)i; }
-        if (k > 0.99f) break;
+        V3 t = tipped(f, 0.16f * (float)i); float d = fminf(fits(p, n, m, t, tx, ty, game.far), most), any = 1, seen = 1; for (int j = 0; j < n; j++) { float see; any = fminf(any, sight(c, on[j], p[j], mad(m, t, -(d + 0.6f)), &see)); seen = fminf(seen, see); }
+        if (leans(&l, 0.16f * (float)i, any, seen)) break;
     }
-    if (first) lean = 0; lean += (best - lean) * (float)(1 - exp(-dt / (best > lean ? 0.2 : 0.8))); f = tipped(f, lean);
+    if (first) lean = 0; lean += (l.by - lean) * (float)(1 - exp(-dt / (l.by > lean ? 0.2 : 0.8))); f = tipped(f, lean);
     need = fminf(fits(p, n, m, f, tx, ty, game.far), most); if (first) apart = need;
     apart += (need - apart) * (float)(1 - exp(-dt / (need > apart ? 0.18 : 0.6)));   /* back in good time, closer again slowly */
     return (Shot){mad(m, f, -apart), f, apart};
+}
+/* The game's view for one player of two: their own direction and distance, and more steeply down where rock is in the way. */
+static Shot classic_shot(Ctx *c, Shot game, V3 stands, V3 f, float zoom, double dt)
+{
+    const V3 none = {0, 0, 0}, up = {0, 1, 0}; float g = len2(game.dir), a = atan2f(game.dir.y, g); V3 m = mad(stands, up, 1), t = mad(mad(none, f, cosf(a)), up, sinf(a)); if (g < 1e-3f) return game;
+    V->far = fmaxf(NEAREST, fminf(FARTHEST, V->far - zoom * 12.0f * (float)dt));
+    Lean l = {0, 1, -1}; V3 top = mad(m, up, 1);
+    for (int i = 0; i < 6; i++) {
+        float seen, any = sight(c, under, top, mad(m, tipped(t, 0.16f * (float)i), -(V->far + 0.6f)), &seen); if (leans(&l, 0.16f * (float)i, any, seen)) break;
+    }
+    V->lean += (l.by - V->lean) * (float)(1 - exp(-dt / (l.by > V->lean ? 0.2 : 0.8))); t = tipped(t, V->lean);
+    float want = l.free > 0.99f ? 1 : fmaxf(l.free * (V->far + 0.6f) - 0.6f, 3) / V->far; V->in += (fminf(want, 1) - V->in) * (float)(1 - exp(-dt / (want < V->in ? 0.15 : 0.6)));   /* and under a ledge it comes closer, too */
+    return (Shot){mad(m, t, -V->far * V->in), t, V->far * V->in};
 }
 static void set_camera(Ctx *c, uint32_t cam, const Place at[2])
 {
@@ -162,61 +240,195 @@ static void set_camera(Ctx *c, uint32_t cam, const Place at[2])
  * +0xcc, radius +0xd8) is in the picture. Seen from above that is the same thing; from between them, an enemy an arm's length
  * away stands on ground below the picture. So for the time a frame is drawn the spheres reach as high as those who stand there. */
 #define TALL 4.0f
-static struct { uint32_t at; float was; } grown[2048]; static int ngrown;
-static void grow(Ctx *c)
+static struct { uint32_t at; float was; } grown[4096]; static int ngrown;
+static void grow(Ctx *c, uint32_t id)
 {
-    uint32_t eng = ENGINE(), id = rt_r32(G_MEM, eng + 0xc0), fr = ext_thiscall(c, 0x66570du, eng, 1, &id), end = fr ? rt_r32(G_MEM, fr + 0x6c) : 0; ngrown = 0;   /* the part of the world that is loaded, and its list of ground */
-    if (end) for (uint32_t l = rt_r32(G_MEM, end); l != end && ngrown < 2048; l = rt_r32(G_MEM, l)) {
+    uint32_t eng = ENGINE(), fr = ext_thiscall(c, 0x66570du, eng, 1, &id), end = fr ? rt_r32(G_MEM, fr + 0x6c) : 0;   /* the part of the world that is loaded, and its list of ground */
+    if (end) for (uint32_t l = rt_r32(G_MEM, end); l != end && ngrown < 4096; l = rt_r32(G_MEM, l)) {
         uint32_t at = rt_r32(G_MEM, l + 8) + 0xd8; grown[ngrown].at = at; grown[ngrown++].was = rt_rf32(G_MEM, at); rt_wf32(G_MEM, at, rt_rf32(G_MEM, at) + TALL);
     }
 }
 static void shrink(void)                                             /* (a game may have been loaded since: then that ground is gone, and maybe the memory it was in) */
 {
     uint32_t page = 1; int there = 0;
-    for (int i = 0; i < ngrown; i++) {
+    for (int i = ngrown; i-- > 0;) {                                 /* (backwards: some ground is in both players' lists) */
         uint32_t at = grown[i].at; if (at >> 12 != page) { page = at >> 12; there = vm_committed(at, 4); }
         if (there && rt_rf32(G_MEM, at) == grown[i].was + TALL) rt_wf32(G_MEM, at, grown[i].was);
     }
     ngrown = 0;
 }
+static void half_width(uint32_t cam, float k) { rt_wf32(G_MEM, cam + 0x11c, k); }
+static void hide(Ctx *c, const Shot *s, V3 stands)                   /* the camera is where the eyes are: the hero isn't drawn */
+{
+    V3 near = sub(s->at, mad(stands, (V3){0, 1, 0}, V->eyes)); uint32_t as = go_comp(V->hero, "?GetAspect@Go@@QAEPAVGoAspect@@XZ"), is = as ? rt_r32(G_MEM, as + 0x30) : 0x10;
+    if (dot(near, near) < 0.5f * V->eyes * 0.5f * V->eyes && !(is & 0x10)) { clickable = is & 0x200; rt_w32(G_MEM, as + 0x30, (is | 0x10) & ~0x200u); hidden = rt_r32(G_MEM, V->hero + 0x4c); }
+}
+static void unhide(Ctx *c)
+{
+    if (!hidden) return;
+    uint32_t go = ext_thiscall(c, FX("?GetGo@Goid_@@ABEPAVGo@@XZ"), hidden, 0, 0), as = go ? rt_r32(G_MEM, go + 4) : 0; if (as) rt_w32(G_MEM, as + 0x30, (rt_r32(G_MEM, as + 0x30) & ~0x10u) | clickable); hidden = 0;
+}
+/* Where V's camera is this frame: behind its hero, at the eyes, or (alone, or in half a screen) the game's view. *stands: where the hero does, smoothly. */
+static Shot cam_shot(Ctx *c, uint32_t cam, uint32_t go, Shot game, uint32_t ref, double now, double dt, V3 *stands)
+{
+    int me = (int)(V - cams), own = SPLIT(), first = !V->on; Place now_foot; memcpy(&now_foot, GP(go_pos(c, go)), 16); V3 h = of(c, &now_foot), f; volatile PadPlayer *p = &pad_state.p[me];
+    if (first) {                                                     /* from the game's view, looking the way it looks */
+        V->drawn[0] = place(game.at, ref); V->drawn[1] = place(mad(game.at, game.dir, 1), ref); V->drawn_far = game.far; V->far = fmaxf(game.far, 9); f = game.dir; V->hero = 0; V->turned = V->lean = V->tilt = 0; V->in = 1; V->wide = 0.5f; V->glide_at = 0;
+    } else { f = V->view || own ? turn_out(c, V->hero_node, V->heading) : game.dir; if (V->hero && V->hero != go) V->glide_due = 1; }
+    if (V->hero != go) { V->hero = go; V->eyes = eye_height(c, go_comp(go, "?GetAspect@Go@@QAEPAVGoAspect@@XZ")); V->step = 0; V->out = 1; V->foot = now_foot; }
+    if (V->glide_due) { V->glide_due = 0; V->glide_at = now; V->from_far = V->drawn_far; memcpy(V->from, V->drawn, sizeof V->drawn); V->from[2] = now_foot; }
+    V3 was = of(c, &V->foot); float up = was.y - h.y; V->step = fabsf(up) < 1.5f && len2(sub(was, h)) < 3 ? (V->step + up) * (float)exp(-dt / 0.09) : 0;   /* stairs and steps: it rises and sinks smoothly */
+    V->foot = now_foot; h.y += V->step; *stands = h;
+    if (own && me) V->turned += p->turn * camera_speed * (float)dt;        /* the first player's goes through the game (hooks.c) */
+    f.y = 0; f = unit(f); float ct = cosf(V->turned), st = sinf(V->turned); if (V->view || own) f = (V3){f.x * ct - f.z * st, 0, f.x * st + f.z * ct}; V->turned = 0;
+    V->hero_node = under = now_foot.node; V->heading = turn_in(c, V->hero_node, f);
+    V->tilt += ((me ? p->look : pad_state.look) - V->tilt) * (float)(1 - exp(-dt / 0.03)); if (V->view) V->pitch = fmaxf(views[V->view].low, fminf(views[V->view].high, V->pitch + V->tilt * 1.7f * (float)dt));
+    Shot s = V->view ? own_shot(c, h, dt) : own ? classic_shot(c, game, h, f, me ? p->zoom : (float)pad_state.zoom, dt) : game; double t = (now - V->glide_at) / GLIDE;
+    if (t < 1) {
+        float k = (float)(t * t * (3 - 2 * t)); V3 moved = sub(h, of(c, &V->from[2])), a = of(c, &V->from[0]), d = sub(of(c, &V->from[1]), a);
+        s = (Shot){mix(mad(a, moved, 1), s.at, k), unit(mix(d, s.dir, k)), V->from_far + (s.far - V->from_far) * k};
+    }
+    return s;
+}
+static void look(Ctx *c, uint32_t cam, uint32_t ref, Shot s, float tx, float ty)   /* the camera there, for V */
+{
+    V->drawn[0] = place(s.at, ref); V->drawn[1] = place(mad(s.at, s.dir, 1), ref); V->drawn_far = s.far; V->tx = tx; V->ty = ty; V->on = 1;
+    Place at[2] = {V->drawn[0], place(mad(s.at, s.dir, s.far), ref)}; set_camera(c, cam, at); kept_cam = cam;
+}
+
+/* ---------------------------------------------------------------- half a screen each */
+#define APPLY 0x66192au                                              /* SiegeCamera: the viewport and the matrices, from its place, its angle (+0x124) and the parts of the picture it fills (+0x11c, +0x120) */
+#define WORLD_END 0x8c                                               /* SiegeEngine: an object whose first virtual function is called when the world is drawn and the interface is next */
+#define APART 13.0f                                                  /* metres: two pictures from there on, */
+#define NEAR_AGAIN 10.0f                                             /* and one again from here */
+extern int split_dx, split_w; extern float split_scale, split_off; extern uint32_t last_clear[2];   /* ddraw.c: viewports split_w wide go that far to the side, and how the projection is changed for them; what the game's last clearing of the picture was: the flags and the color */
+static struct { int on; Shot s[2]; V3 stands[2]; float tx[2], ty[2], off[2], keep[3]; uint32_t cam, ref; int w, h; } two;   /* this frame's two halves */
+static uint32_t world_end_was;
+
+static uint32_t list_in(Ctx *c, uint32_t id) { uint32_t f = ext_thiscall(c, 0x66570du, ENGINE(), 1, &id); return f ? rt_r32(G_MEM, f + 0x6c) : 0; }   /* the ground that is loaded there: a ring of {next, before, SiegeNode} */
+/* The piece of the world that is loaded round the i-th of them (SiegeEngine +0xc8, one for everybody in the party): the one that
+ * counts for the game when it reaches that far, as it does while the two are neighbours. */
+static uint32_t area_of(Ctx *c, uint32_t guid)
+{
+    uint32_t eng = ENGINE(), now = rt_r32(G_MEM, eng + 0xc0), n = (rt_r32(G_MEM, eng + 0xcc) - rt_r32(G_MEM, eng + 0xc8)) / 4, sn = ground(c, guid); if (!sn) return now;
+    for (int i = -1; i < 32 && i < (int)n; i++) {
+        uint32_t id = i < 0 ? now : 1u << i, end = list_in(c, id); if (!end) continue;
+        for (uint32_t l = rt_r32(G_MEM, end), k = 0; l != end && k < 9000; l = rt_r32(G_MEM, l), k++) if (rt_r32(G_MEM, l + 8) == sn) return id;
+    }
+    return now;
+}
+/* Roofs the game fades while the camera looks through them (+0x14f) go a step further with every picture (+0xec, 0..255):
+ * each half has its own. They change places before the second one is drawn and after it. */
+static void roofs(Ctx *c, uint32_t area, int begin)
+{
+    static struct { uint32_t n, a; } r[256]; static int nr; uint32_t end = list_in(c, area); if (!end) return;
+    for (uint32_t l = rt_r32(G_MEM, end), k = 0; l != end && k < 9000; l = rt_r32(G_MEM, l), k++) {
+        uint32_t n = rt_r32(G_MEM, l + 8); if (!n || !rt_r8(G_MEM, n + 0x14f)) continue;
+        int i = 0; while (i < nr && r[i].n != n) i++;
+        if (i == nr) { if (!begin) continue; if (nr == 256) nr = i = 0; r[nr].n = n; r[nr++].a = rt_r32(G_MEM, n + 0xec); }
+        uint32_t was = rt_r32(G_MEM, n + 0xec); rt_w32(G_MEM, n + 0xec, r[i].a); r[i].a = was;
+    }
+}
+static void half(Ctx *c, int i, uint32_t area)
+{
+    int k = halves_who(i); V = &cams[k]; split_w = two.w / 2; split_dx = ((k ? !halves.right : halves.right) ? 1 : -1) * (two.w / 4);
+    half_width(two.cam, 0.5f); split_off = two.off[i]; split_scale = 1 + fabsf(split_off);
+    rt_wf32(G_MEM, two.cam + 0x124, 2 * atanf(two.tx[i] * split_scale)); look(c, two.cam, two.ref, two.s[i], two.tx[i], two.ty[i]);
+    unhide(c); if (V->view) { hide(c, &two.s[i], two.stands[i]); grow(c, area); }
+    ext_thiscall(c, APPLY, two.cam, 0, 0);
+}
+static void whole(Ctx *c)                                            /* the camera fills the screen again */
+{
+    split_dx = 0; split_scale = 1; split_off = 0; rt_wf32(G_MEM, two.cam + 0x11c, two.keep[0]); rt_wf32(G_MEM, two.cam + 0x120, two.keep[1]); rt_wf32(G_MEM, two.cam + 0x124, two.keep[2]); V = cams;
+}
+static void clear(Ctx *c, uint32_t dev, int x, int y, int w, int h, uint32_t color)
+{
+    uint32_t esp = c->esp, r = scratch(c, 16), a[7] = {dev, 1, r, 1, color, 0x3f800000u, 0}; rt_w32(G_MEM, r, (uint32_t)x); rt_w32(G_MEM, r + 4, (uint32_t)y); rt_w32(G_MEM, r + 8, (uint32_t)(x + w)); rt_w32(G_MEM, r + 12, (uint32_t)(y + h));
+    w32_callback(c, rt_r32(G_MEM, rt_r32(G_MEM, dev) + 40), 7, a); c->esp = esp;
+}
+static void world_end(Ctx *c)                                        /* the first half is drawn: now the second */
+{
+    uint32_t self = c->ecx, a = ARG(0); ext_thiscall(c, world_end_was, self, 1, &a);
+    if (two.on) {
+        play_pointer(c, 1);
+        uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top, eng = ENGINE(), id = rt_r32(G_MEM, eng + 0xc0), dev = rt_r32(G_MEM, rt_r32(G_MEM, eng + 0x44) + 0x600); two.on = 0; uint32_t area = area_of(c, cams[halves_who(1)].hero_node);
+        if (area != id) ext_thiscall(c, 0x66574eu, eng, 1, &area);
+        half(c, 1, area); roofs(c, area, 1);
+        uint32_t cl[7] = {dev, 0, 0, last_clear[0] | 3, last_clear[1], 0x3f800000u, 0}, rd = rt_r32(G_MEM, eng + 0x38), o; w32_callback(c, rt_r32(G_MEM, rt_r32(G_MEM, dev) + 40), 7, cl);
+        ext_thiscall(c, 0x66b39fu, rd, 0, 0);                        /* the world */
+        o = eng + 0x4c; ext_thiscall(c, rt_r32(G_MEM, rt_r32(G_MEM, o)), o, 0, 0); o = eng + 0x6c; ext_thiscall(c, rt_r32(G_MEM, rt_r32(G_MEM, o)), o, 0, 0);
+        ext_thiscall(c, 0x58d66bu, rt_r32(G_MEM, 0x7a0624u), 0, 0);  /* effects */
+        roofs(c, area, 0);
+        if (area != id) ext_thiscall(c, 0x66574eu, eng, 1, &id);
+        unhide(c); whole(c); set_camera(c, two.cam, kept); ext_thiscall(c, APPLY, two.cam, 0, 0);
+        /* the bar between them, in the colors of the game's window frames; it grows from the middle as they come apart */
+        uint32_t was[2] = {last_clear[0], last_clear[1]}; int u = two.h / 600 > 1 ? two.h / 600 : 1, tall = (int)((float)two.h * SMOOTH(halves.blend)), y = (two.h - tall) / 2, x = two.w / 2;
+        clear(c, dev, x - 3 * u, y, 6 * u, tall, 0xff0b0a09u); clear(c, dev, x - 2 * u, y, u, tall, 0xff8a7350u); clear(c, dev, x + u, y, u, tall, 0xff4a3c28u); last_clear[0] = was[0]; last_clear[1] = was[1];
+        play_pointer(c, 2);
+        c->eax = eax; c->ecx = ecx; c->edx = edx; c->top = top;
+    }
+    c->esp += 8;
+}
+static float apart_now(Ctx *c) { V3 d = sub(world(c, go_pos(c, mates[0])), world(c, go_pos(c, mates[1]))); return sqrtf(dot(d, d)); }
+/* Whether there are two halves, and how far apart they have come. 1: there are. */
+static int splitting(Ctx *c, Shot game, float tx, double now, double dt)
+{
+    if (nmates != 2) { halves.wanted = 0; halves.blend = 0; return 0; }
+    float d = apart_now(c); int closer = cams[halves_who(0)].view || cams[halves_who(1)].view, want = closer || d > (halves.wanted ? NEAR_AGAIN : APART);
+    if (want != halves.wanted && (closer || now - halves.at > 0.8)) {
+        halves.at = now; halves.wanted = want; LOG("%s, %.1f m\n", want ? "half a screen each" : "one picture again", d);
+        if (want && !SPLIT()) {                                      /* who is on the right is the right one's */
+            V3 r = {-game.dir.z, 0, game.dir.x}; float x = dot(sub(world(c, go_pos(c, mates[1])), world(c, go_pos(c, mates[0]))), r); halves.right = d > 2 && x < 0; cams[halves_who(1)].on = 0; cams[halves_who(0)].on = 0; (void)tx;
+        }
+    }
+    halves.blend = fmaxf(0, fminf(1, halves.blend + (halves.wanted ? 1 : -1) * (float)(dt / 0.6))); return SPLIT();
+}
 static void shoot(Ctx *c)
 {
-    uint32_t eng = ENGINE(), cam = eng ? rt_r32(G_MEM, eng + 0x3c) : 0, ref = ref_node(); double now = now_s(), dt = now - last_t; last_t = now;
-    if (!pad_state.connected) view = VIEW_CLASSIC;
-    nmates = pad_state.connected && pad_state.in_game && pad_hero ? play_heroes(mates) : 0; int all = nmates > 1; if (all != shared) { glide_due = 1; LOG("%s\n", all ? "one picture for everybody" : "the picture is the first player's again"); }
-    int begins = all && !shared; shared = all; const int view_now = shared ? VIEW_CLASSIC : view;
-    uint32_t hp = pad_state.connected && pad_state.in_game && pad_hero ? go_pos(c, pad_hero) : 0;
-    if (!hp || !cam || !ref || rt_r32(G_MEM, hp + 12) == NO_NODE()) { was_on = glide_due = 0; glide_at = 0; return; }
-    if (!view_now && !shared && !glide_due && !(now - glide_at < GLIDE)) { was_on = 0; return; }
+    uint32_t eng = ENGINE(), cam = eng ? rt_r32(G_MEM, eng + 0x3c) : 0, ref = ref_node(); double now = now_s(), dt = now - last_t; last_t = now; V = cams;
+    if (!pad_state.connected) cams[0].view = VIEW_CLASSIC;
+    int had = nmates; nmates = pad_state.connected && pad_state.in_game && pad_hero ? play_heroes(mates) : 0; int all = nmates > 1; if (all != shared) LOG("%s\n", all ? "one picture for everybody" : "the picture is the first player's again");
+    if (all != shared || (had > 2) != (nmates > 2)) { if (all && nmates == 2 && cams[0].view) cams[0].on = 0; else cams[0].glide_due = 1; }
+    int begins = all && !shared; shared = all; ngrown = 0; two.on = 0;
+    for (int k = 1; k < PLAYERS; k++) if (!all || nmates > 2 || halves_who(1) != k) { cams[k].on = 0; if (!play_go(k)) cams[k].view = VIEW_CLASSIC; }
+    for (int k = 0; k < PLAYERS; k++) pad_state.p[k].view = nmates > 2 ? VIEW_CLASSIC : cams[k].view;
+    pad_state.view = pad_state.p[0].view;
+    int there = cam && ref && pad_state.connected && pad_state.in_game && pad_hero; for (int i = 0; there && i < (all ? nmates : 1); i++) { uint32_t p = go_pos(c, all ? mates[i] : pad_hero); there = p && rt_r32(G_MEM, p + 12) != NO_NODE(); }
+    if (!there) { for (int k = 0; k < PLAYERS; k++) { cams[k].on = cams[k].glide_due = 0; cams[k].glide_at = 0; } halves.blend = 0; halves.wanted = 0; pad_state.split = 0; return; }
+    if (!all && !V->view && !V->glide_due && !(now - V->glide_at < GLIDE)) { V->on = 0; halves.blend = 0; halves.wanted = 0; pad_state.split = 0; return; }
     if (!(dt > 0) || dt > 0.25) dt = 0.016;
-    memcpy(kept, GP(cam + 0x128), 32); V3 g = of(c, &kept[0]), g1 = sub(of(c, &kept[1]), g); Shot game = {g, unit(g1), sqrtf(dot(g1, g1))};
-    Place now_foot; memcpy(&now_foot, GP(hp), 16); V3 h = of(c, &now_foot), f; int first = !was_on;
-    if (first) {                                                     /* from the game's view, looking the way it looks */
-        drawn[0] = place(g, ref); drawn[1] = place(mad(g, game.dir, 1), ref); drawn_far = game.far; f = game.dir; hero = 0; turned = 0;
-    } else { f = shared || !view_now ? game.dir : turn_out(c, hero_node, heading); if (hero && hero != pad_hero && !shared) glide_due = 1; }
-    if (hero != pad_hero) { hero = pad_hero; eyes = eye_height(c, go_comp(hero, "?GetAspect@Go@@QAEPAVGoAspect@@XZ")); step = 0; out = 1; foot = now_foot; }
-    if (glide_due) { glide_due = 0; glide_at = now; from_far = drawn_far; memcpy(from, drawn, sizeof drawn); from[2] = now_foot; }
-    V3 was = of(c, &foot); float up = was.y - h.y; step = fabsf(up) < 1.5f && len2(sub(was, h)) < 3 ? (step + up) * (float)exp(-dt / 0.09) : 0;   /* stairs and steps: it rises and sinks smoothly */
-    foot = now_foot; h.y += step;
-    f.y = 0; f = unit(f); float ct = cosf(turned), st = sinf(turned); f = (V3){f.x * ct - f.z * st, 0, f.x * st + f.z * ct}; turned = 0;
-    hero_node = now_foot.node; heading = turn_in(c, hero_node, f);
-    static float tilt; tilt += (pad_state.look - tilt) * (float)(1 - exp(-dt / 0.03)); pitch += tilt * 1.7f * (float)dt;
-    if (view_now) pitch = fmaxf(views[view].low, fminf(views[view].high, pitch));
-    Shot s = shared ? shared_shot(c, cam, game, dt, begins || first) : view_now ? own_shot(c, h, dt) : game; double t = (now - glide_at) / GLIDE;
-    if (t < 1) {
-        float k = (float)(t * t * (3 - 2 * t)); V3 moved = sub(h, of(c, &from[2])), a = of(c, &from[0]), d = sub(of(c, &from[1]), a);
-        s = (Shot){mix(mad(a, moved, 1), s.at, k), unit(mix(d, s.dir, k)), from_far + (s.far - from_far) * k};
+    memcpy(kept, GP(cam + 0x128), 32); V3 g = of(c, &kept[0]), g1 = sub(of(c, &kept[1]), g); Shot game = {g, unit(g1), sqrtf(dot(g1, g1))}, s; V3 h;
+    float w = (float)ext_thiscall(c, 0x661d74u, cam, 0, 0), hi = (float)ext_thiscall(c, 0x661d9bu, cam, 0, 0), tx = tanf(rt_rf32(G_MEM, cam + 0x124) / 2), ty = w > 0 ? tx * hi / w : tx;
+    int was = SPLIT(), split = splitting(c, game, tx, now, dt); pad_state.split = split ? 1 + halves.right : 0;
+    if (!all) { s = cam_shot(c, cam, pad_hero, game, ref, now, dt, &h); look(c, cam, ref, s, tx, ty); hide(c, &s, h); grow(c, rt_r32(G_MEM, eng + 0xc0)); }
+    else {
+        if (was && !split) { V->on = 1; V->glide_due = 0; V->glide_at = 0; }   /* the halves have come together: this is the one picture, there already */
+        Shot one = shared_shot(c, cam, game, dt, begins || !shared_was);
+        if (!split) {
+            double t = (now - V->glide_at) / GLIDE; s = one; h = world(c, go_pos(c, pad_hero));
+            if (V->glide_due) { V->glide_due = 0; if (V->on) { V->glide_at = now; V->from_far = V->drawn_far; memcpy(V->from, V->drawn, sizeof V->drawn); memcpy(&V->from[2], GP(go_pos(c, pad_hero)), 16); t = 0; } }
+            if (t < 1) { float k = (float)(t * t * (3 - 2 * t)); V3 a = of(c, &V->from[0]), d = sub(of(c, &V->from[1]), a); s = (Shot){mix(mad(a, sub(h, of(c, &V->from[2])), 1), one.at, k), unit(mix(d, one.dir, k)), V->from_far + (one.far - V->from_far) * k}; }
+            look(c, cam, ref, s, tx, ty); V->hero = pad_hero;
+        } else {
+            float b = SMOOTH(halves.blend);
+            for (int i = 0; i < 2; i++) {
+                int k = halves_who(i); V = &cams[k]; int first = !V->on; Shot own = cam_shot(c, cam, mates[i], game, ref, now, dt, &two.stands[i]);
+                float side = (k ? !halves.right : halves.right) ? 0.5f : -0.5f, wide = V->view ? 0.78f : 0.62f; if (first) V->wide = wide; V->wide += (wide - V->wide) * (float)(1 - exp(-dt / 0.15));
+                two.s[i] = (Shot){mix(one.at, own.at, b), unit(mix(one.dir, own.dir, b)), one.far + (own.far - one.far) * b}; two.off[i] = 2 * side * (1 - b); two.tx[i] = tx * (0.5f + (V->wide - 0.5f) * b);   /* at first each half shows its half of the one picture */
+                two.ty[i] = two.tx[i] * hi / (w / 2); V->on = 1;
+            }
+            two.cam = cam; two.ref = ref; two.w = (int)w; two.h = (int)hi; two.keep[0] = rt_rf32(G_MEM, cam + 0x11c); two.keep[1] = rt_rf32(G_MEM, cam + 0x120); two.keep[2] = rt_rf32(G_MEM, cam + 0x124);
+            uint32_t o = eng + WORLD_END, vt = rt_r32(G_MEM, o); if (!world_end_was) { world_end_was = rt_r32(G_MEM, vt); rt_w32(G_MEM, vt, w32_thunk_register("view!world end", world_end)); }
+            half(c, 0, rt_r32(G_MEM, eng + 0xc0)); two.on = 1; s = two.s[0];
+        }
     }
-    drawn[0] = place(s.at, ref); drawn[1] = place(mad(s.at, s.dir, 1), ref); drawn_far = s.far;
-    Place at[2] = {drawn[0], place(mad(s.at, s.dir, s.far), ref)}; set_camera(c, cam, at); if (shared) ngrown = 0; else grow(c); kept_cam = cam; was_on = 1;
-    V3 near = sub(s.at, mad(h, (V3){0, 1, 0}, eyes)); uint32_t as = go_comp(hero, "?GetAspect@Go@@QAEPAVGoAspect@@XZ");
-    if (as && dot(near, near) < 0.5f * eyes * 0.5f * eyes && !(rt_r32(G_MEM, as + 0x30) & 0x10)) { uint32_t is = rt_r32(G_MEM, as + 0x30); clickable = is & 0x200; rt_w32(G_MEM, as + 0x30, (is | 0x10) & ~0x200u); hidden = rt_r32(G_MEM, hero + 0x4c); }
+    shared_was = all; V = cams;
     if (logging()) {
-        static double said; static int n; static float most; n++; { V3 a = game.dir; a.y = 0; a = unit(a); float o = fabsf(atan2f(f.x * a.z - f.z * a.x, dot2(f, a))) * 57.29578f; if (o > most) most = o; }
+        static double said; static int n; n++;
         if (now - said > 1) {
-            uint32_t r = rt_r32(G_MEM, eng + 0x44);
-            LOG("view %d%s: at %.2f %.2f %.2f, looks %.2f %.2f %.2f, out %.2f, eyes %.2f, near %.2f far %.1f, field %.2f rad, off the game's way by at most %.1f degrees, %d pieces of ground, %d frames\n", view, shared ? " shared" : "", s.at.x, s.at.y, s.at.z, s.dir.x, s.dir.y, s.dir.z, out, eyes,
-                rt_rf32(G_MEM, r + 0xe8c), (float)ext_thiscall_f(c, 0x652f96u, r, 0, 0), rt_rf32(G_MEM, cam + 0x124), most, ngrown, n); said = now; n = 0; most = 0;
+            LOG("view %d%s: at %.2f %.2f %.2f, looks %.2f %.2f %.2f, out %.2f, eyes %.2f, far %.1f, field %.2f rad, %d pieces of ground, %d frames\n", V->view, split ? " split" : shared ? " shared" : "", s.at.x, s.at.y, s.at.z, s.dir.x, s.dir.y, s.dir.z, V->out, V->eyes, s.far, rt_rf32(G_MEM, cam + 0x124), ngrown, n);
+            if (split) LOG("split %.2f: %.1f m apart, player 2's: view %d at %.2f %.2f %.2f, looks %.2f %.2f %.2f, far %.1f\n", halves.blend, apart_now(c), cams[halves_who(1)].view, two.s[1].at.x, two.s[1].at.y, two.s[1].at.z, two.s[1].dir.x, two.s[1].dir.y, two.s[1].dir.z, two.s[1].far);
+            said = now; n = 0;
         }
     }
 }
@@ -235,7 +447,7 @@ void view_drawn(Ctx *c)
     shot_by = 0;
     uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top;
     play_drawn(c);
-    if (hidden) { uint32_t go = ext_thiscall(c, FX("?GetGo@Goid_@@ABEPAVGo@@XZ"), hidden, 0, 0), as = go ? rt_r32(G_MEM, go + 4) : 0; if (as) rt_w32(G_MEM, as + 0x30, (rt_r32(G_MEM, as + 0x30) & ~0x10u) | clickable); hidden = 0; }
+    unhide(c); if (split_dx) { whole(c); two.on = 0; }                /* (the frame ended without its second half) */
     if (kept_cam) {
         shrink(); uint32_t eng = ENGINE();
         if (eng && rt_r32(G_MEM, eng + 0x3c) == kept_cam) set_camera(c, kept_cam, kept);

@@ -817,15 +817,23 @@ M(dev_EndScene, 1) creator_scene(c); menus_frame(c); uint32_t *p = cmd_begin(DSR
 M(dev_GetDirect3D, 2) ME(DDevice, O_DEV) rt_w32(G_MEM, ARG(1), me->dd->g_d3d); me->dd->ref++; RET(DD_OK, 2); END
 M(dev_SetRenderTarget, 3) ME(DDevice, O_DEV) DSurface *s = obj(ARG(1), O_SURF); if (s) { me->rt = s; emit_rt(me); } RET(DD_OK, 3); END
 M(dev_GetRenderTarget, 2) ME(DDevice, O_DEV) rt_w32(G_MEM, ARG(1), me->rt->g_surf); surf_addref(me->rt); RET(DD_OK, 2); END
+static int split_bars;                                               /* the game blackens what its picture leaves free of the screen (0x65333c), the only thing it draws that wide then: not where the other half goes */
+float split_scale = 1, split_off;                                    /* and its projection is this much closer, and looks that far to the side (1: half its width) */
+int split_dx, split_w;                                                /* half a screen each (view.c): what is for the picture's viewport goes to its side */
+uint32_t last_clear[2];
 M(dev_Clear, 7)
     uint32_t n = ARG(1), rects = ARG(2); if (!rects || n > 4096) n = 0;          /* D3D: no list = the whole viewport */
+    if (ARG(3) & 1 && n < 2) { last_clear[0] = ARG(3); last_clear[1] = ARG(4); }
     uint32_t *p = cmd_begin(DSR_CLEAR, 20 + 16 * n);
     p[0] = ARG(3); p[1] = ARG(4); p[2] = ARG(5); p[3] = ARG(6); p[4] = n; if (n) memcpy(p + 5, GP(rects), 16 * n);
+    for (uint32_t i = 0; split_dx && i < n; i++) { int *r = (int *)p + 5 + 4 * i; if (r[2] - r[0] == split_w) { r[0] += split_dx; r[2] += split_dx; } }
     cmd_end(); RET(DD_OK, 7);
 END
 M(dev_SetTransform, 3) ME(DDevice, O_DEV)
     int k = xf_index(ARG(1)); if (k < 0) RET(DDERR_INVALIDPARAMS, 3);
-    memcpy(me->xf[k], GP(ARG(2)), 64); emit_xf(ARG(1), me->xf[k]); RET(DD_OK, 3);
+    memcpy(me->xf[k], GP(ARG(2)), 64);
+    if (split_dx && split_scale != 1 && ARG(1) == 3 && (int)((uint32_t *)me->vp)[2] == split_w) { float m[16]; memcpy(m, me->xf[k], 64); m[0] *= split_scale; m[5] *= split_scale; m[8] -= split_off * m[11]; emit_xf(3, m); RET(DD_OK, 3); }
+    emit_xf(ARG(1), me->xf[k]); RET(DD_OK, 3);
 END
 M(dev_GetTransform, 3) ME(DDevice, O_DEV)
     int k = xf_index(ARG(1)); if (k < 0) RET(DDERR_INVALIDPARAMS, 3);
@@ -847,7 +855,7 @@ M(dev_MultiplyTransform, 3) ME(DDevice, O_DEV)
     int k = xf_index(ARG(1)); if (k < 0) RET(DDERR_INVALIDPARAMS, 3);
     float m[16]; memcpy(m, GP(ARG(2)), 64); mul(me->xf[k], me->xf[k], m); emit_xf(ARG(1), me->xf[k]); RET(DD_OK, 3);
 END
-M(dev_SetViewport, 2) ME(DDevice, O_DEV) memcpy(me->vp, GP(ARG(1)), 24); uint32_t *p = cmd_begin(DSR_VIEWPORT, 24); memcpy(p, me->vp, 24); cmd_end(); RET(DD_OK, 2); END
+M(dev_SetViewport, 2) ME(DDevice, O_DEV) memcpy(me->vp, GP(ARG(1)), 24); split_bars = 0; if (split_dx) { uint32_t *v = (uint32_t *)me->vp; split_bars = !v[0] && (int)v[2] / 2 == split_w; if ((int)v[2] == split_w) v[0] = (uint32_t)((int)v[0] + split_dx); } uint32_t *p = cmd_begin(DSR_VIEWPORT, 24); memcpy(p, me->vp, 24); cmd_end(); RET(DD_OK, 2); END
 M(dev_GetViewport, 2) ME(DDevice, O_DEV) memcpy(GP(ARG(1)), me->vp, 24); RET(DD_OK, 2); END
 M(dev_SetMaterial, 2) ME(DDevice, O_DEV) memcpy(me->material, GP(ARG(1)), 68); RET(DD_OK, 2); END
 M(dev_GetMaterial, 2) ME(DDevice, O_DEV) memcpy(GP(ARG(1)), me->material, 68); RET(DD_OK, 2); END
@@ -858,7 +866,7 @@ END
 M(dev_GetRenderState, 3) ME(DDevice, O_DEV) rt_w32(G_MEM, ARG(2), ARG(1) < 256 ? me->rs[ARG(1)] : 0); RET(DD_OK, 3); END
 static void emit_draw(uint32_t prim, uint32_t fvf, const uint8_t *v, uint32_t nv, const uint8_t *idx, uint32_t ni)
 {
-    uint32_t st = fvf_stride(fvf);
+    uint32_t st = fvf_stride(fvf); if (split_bars) return;
     if ((uint64_t)st * nv + (uint64_t)ni * 2 > DSR_RING_SIZE / 2) { static int w; if (!w++) fprintf(stderr, "dsr: a draw of %u vertices / %u indices dropped (too large)\n", nv, ni); return; }
     uint32_t vb = st * nv, ib = (ni * 2 + 3) & ~3u, *p = cmd_begin(DSR_DRAW, 16 + vb + ib);
     p[0] = prim; p[1] = fvf; p[2] = nv; p[3] = ni;

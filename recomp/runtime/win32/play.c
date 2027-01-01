@@ -27,6 +27,7 @@ typedef struct {
     uint32_t target, thing;                                          /* goids; 0: none */
     int chosen; double looked;                                       /* the target was picked with a button: it stays until it is dead or far away */
     double ordered_at; uint32_t facing_at, cast_on, spell, weapon;          /* the last order, and the enemy it was for: face(); the enemy the last spell was for, and the spell; the hands before a spell was in them */
+    uint32_t talks; double talked;                                   /* whom they went to last, to talk or to buy */
     uint32_t seen[16], played, clicks; int down[16]; double since[16];   /* down: pressed in the world, and still held */
     int armed, aiming, nrange; uint32_t range[24]; double pressed, flicked; float flick_x, flick_y;   /* A is down; it marks everybody in range; the stick's last step */
 } Player;
@@ -122,8 +123,9 @@ static int on_screen(Ctx *c, V3 p, float *sx, float *sy)
 {
     uint32_t eng = ENGINE(), cam = eng ? rt_r32(G_MEM, eng + 0x3c) : 0; if (!cam) return 0;
     V3 a = world(c, cam + 0x128), f = sub(world(c, cam + 0x138), a), d = sub(p, a); float l = sqrtf(dot(f, f)), g = len2(f); if (l < 1e-4f || g < 1e-4f) return 0;
-    f = mad((V3){0, 0, 0}, f, 1 / l); if (view_camera(c, &a, &f)) { d = sub(p, a); g = len2(f); l = 1; if (g < 1e-4f) return 0; }   /* as the last frame was drawn */
+    float tx = 0, ty = 0; f = mad((V3){0, 0, 0}, f, 1 / l); if (view_camera(c, &a, &f, &tx, &ty)) { d = sub(p, a); g = len2(f); l = 1; if (g < 1e-4f) return 0; }   /* as the last frame was drawn */
     V3 r = {-f.z * l / g, 0, f.x * l / g}, u = {r.y * f.z - r.z * f.y, r.z * f.x - r.x * f.z, r.x * f.y - r.y * f.x}; float deep = dot(d, f); if (deep < 0.1f) return 0;
+    if (tx > 0) { *sx = dot(d, r) / (deep * tx); *sy = dot(d, u) / (deep * ty); return 1; }
     float t = deep * tanf(rt_rf32(G_MEM, cam + 0x124) / 2), w = (float)ext_thiscall(c, 0x661d74u, cam, 0, 0), h = (float)ext_thiscall(c, 0x661d9bu, cam, 0, 0); if (!(h > 0)) return 0;
     *sx = dot(d, r) / t; *sy = dot(d, u) / t * w / h; return 1;
 }
@@ -215,7 +217,7 @@ static void next_target(Ctx *c, uint32_t hero, int by)               /* from the
 }
 
 /* ---------------------------------------------------------------- what is marked while a frame is drawn */
-static struct { int on; float was_x, was_y; uint32_t cursor; } drawn;
+static struct { int on, half; float was_x, was_y; uint32_t cursor; } drawn;
 #define NOWHERE 5.0f                                                 /* AppModule +0x154, +0x158: the pointer, -1..1; there is nothing up there */
 static int marks(int k) { return players[k].go && pad_state.in_game == 1 && (k ? pad_state.p[k].joined : pad_state.hands && !pad_state.pointer); }   /* this player's target is shown */
 static void mark(Ctx *c, uint32_t goid)                              /* the game's own glow: for this frame it is under the pointer */
@@ -224,6 +226,17 @@ static void mark(Ctx *c, uint32_t goid)                              /* the game
     if (!(rt_r8(G_MEM, go + 0x95) & 0x40)) {                         /* GoDb: what is under the pointer; whoever isn't really there is taken off again after every frame (0x53ed72) */
         ext_thiscall(c, 0x5f926fu, db + 0x20, 1, &one); rt_w32(G_MEM, rt_r32(G_MEM, db + 0x24) - 4, go); rt_w8(G_MEM, go + 0x95, rt_r8(G_MEM, go + 0x95) | 0x40);
     }
+}
+/* With half a screen each the pointer is the first player's. While their half is drawn (0) it is where it is in that half, and
+ * nowhere in the other one (1); the interface (2) has it on the whole screen again. */
+void play_pointer(Ctx *c, int when)
+{
+    (void)c; static float x, y; static int on; uint32_t app = rt_r32(G_MEM, 0x79cf74u); if (!app) return;
+    if (!when) {
+        on = pad_state.split && !drawn.on; if (!on) return;
+        x = rt_rf32(G_MEM, app + 0x154); y = rt_rf32(G_MEM, app + 0x158); float h = x * 2 + (pad_state.split == 1 ? 1 : -1);
+        drawn.was_x = x; drawn.was_y = y; drawn.half = 1; rt_wf32(G_MEM, app + 0x154, fabsf(h) < 1 ? h : 0); if (!(fabsf(h) < 1)) rt_wf32(G_MEM, app + 0x158, NOWHERE);
+    } else if (on) { rt_wf32(G_MEM, app + 0x154, when == 1 ? 0 : x); rt_wf32(G_MEM, app + 0x158, when == 1 ? NOWHERE : y); if (when == 2) on = drawn.half = 0; }
 }
 void play_draw(Ctx *c)                                               /* view.c: right before a frame is drawn */
 {
@@ -235,14 +248,16 @@ void play_draw(Ctx *c)                                               /* view.c: 
         drawn.was_x = rt_rf32(G_MEM, app + 0x154); drawn.was_y = rt_rf32(G_MEM, app + 0x158); drawn.on = 1;
         rt_wf32(G_MEM, app + 0x154, 0); rt_wf32(G_MEM, app + 0x158, NOWHERE);
     }
+    play_pointer(c, 0);
     for (int k = 0; k < PLAYERS; k++) if (marks(k)) mark(c, players[k].target ? players[k].target : players[k].thing);
 }
 void play_drawn(Ctx *c)                                              /* and at the start of the next one: the pointer is the player's again */
 {
     (void)c;
     if (drawn.cursor) { uint32_t ui = rt_r32(G_MEM, 0x7a065cu); if (ui && rt_r32(G_MEM, ui + 0x100) == drawn.cursor) rt_w8(G_MEM, drawn.cursor + 0x108, 1); drawn.cursor = 0; }   /* (whatever was loaded or left since) */
+    uint32_t app = rt_r32(G_MEM, 0x79cf74u); if (app && drawn.half) { rt_wf32(G_MEM, app + 0x154, drawn.was_x); rt_wf32(G_MEM, app + 0x158, drawn.was_y); } drawn.half = 0;
     if (!drawn.on) return;
-    drawn.on = 0; uint32_t app = rt_r32(G_MEM, 0x79cf74u);
+    drawn.on = 0;
     if (app && rt_rf32(G_MEM, app + 0x158) == NOWHERE) { rt_wf32(G_MEM, app + 0x154, drawn.was_x); rt_wf32(G_MEM, app + 0x158, drawn.was_y); }
 }
 /* The rings on the ground. The game draws them in one go (0x4ec241), for whom is under the pointer and for the selected
@@ -318,7 +333,7 @@ static void as_selected(Ctx *c, uint32_t fn, uint32_t self, int nargs, const uin
 static void command(Ctx *c, uint32_t goid, double now)               /* as a click on it would */
 {
     uint32_t game = rt_r32(G_MEM, 0x7a0608u), ui = game ? rt_r32(G_MEM, game + 0x1c) : 0, a[3] = {goid, 0, 3}; if (!ui) return;
-    as_selected(c, 0x5116beu, ui, 3, a); pad_ordered(ME); P->ordered_at = now; if (goid == P->target) P->facing_at = goid; LOG("player %d: order on %08x\n", ME + 1, goid);
+    as_selected(c, 0x5116beu, ui, 3, a); pad_ordered(ME); P->ordered_at = now; if (goid == P->target) P->facing_at = goid; else { P->talks = goid; P->talked = now; } LOG("player %d: order on %08x\n", ME + 1, goid);
 }
 static void potion(Ctx *c, uint32_t hero, int mana)                  /* with others at the screen everybody drinks their own; the first player sees to those nobody plays */
 {
@@ -464,12 +479,14 @@ static void use_wheel(Ctx *c, uint32_t hero, const int *hit)
  * or turns it. The game's own view sees all round. */
 static void face(Ctx *c, uint32_t hero, double now)
 {
-    static double last; static int turning; double dt = now - last; last = now; uint32_t go = go_of(c, P->facing_at); V3 f;
-    if (!go || P->facing_at != P->target || !is_alive(c, go) || !view_on() || pad_state.pointer || IN.x || IN.y || pad_state.turn || pad_state.look || !camera_forward(c, &f)) { P->facing_at = 0; turning = 0; return; }
+    static struct { double last; int turning; } all[PLAYERS]; double dt = now - all[ME].last; all[ME].last = now; uint32_t go = go_of(c, P->facing_at); V3 f; float stick = ME ? fabsf(IN.turn) + fabsf(IN.look) : fabsf(pad_state.turn) + fabsf(pad_state.look);
+#define turning all[ME].turning
+    if (!go || P->facing_at != P->target || !is_alive(c, go) || !view_on() || (!ME && pad_state.pointer) || IN.x || IN.y || stick || !camera_forward(c, &f)) { P->facing_at = 0; turning = 0; return; }
     Near e = {go}; place_near(c, &e, world(c, go_pos(c, hero)), f); if (e.dist < 0.3f || !(dt > 0) || dt > 0.1) return;
     float off = atan2f(e.right, e.ahead), by = fabsf(off); if (by > 0.4f && !turning) { turning = 1; LOG("comes round to it, %.0f degrees\n", off * 57.29578f); }
     if (turning && by < 0.1f) { turning = 0; LOG("is round\n"); }
-    if (turning) w32_camera_turn((off > 0 ? 1 : -1) * fminf(by * 5, 5.0f) * 150 * dt);   /* fast at first, then slower */
+    if (turning) { float turn = (off > 0 ? 1 : -1) * fminf(by * 5, 5.0f); if (ME) view_turn(ME, turn * 0.65 * dt); else w32_camera_turn(turn * 150 * dt); }   /* fast at first, then slower */
+#undef turning
 }
 
 /* What the brain of one who is played starts: turned down (GoMind::SDoJob, this = the mind, a JobReq {jat, jq, qp, origin, ... +0x1c goid}).
@@ -565,6 +582,16 @@ static void roster(Ctx *c, int state, const uint32_t *m, int n)
     if (from > 0 && from < PLAYERS) { uint32_t g = players[from].go; P = &players[from]; takes(c, 0); P = &players[0]; if (g) { takes(c, g); P->played = g; select_only(c, g, m, n); say("Playing on"); } window.who = 0; pad_state.promote = 0; }
     P = &players[0];
     if (window.who && state == 1 && now - window.at > 0.8) { window.who = 0; if (P->go) select_only(c, P->go, m, n); LOG("the window is closed\n"); }
+    static int was; if (state == 2 && was != 2 && !window.who) {     /* somebody talks or trades: the bags beside the shop are those of whoever began it */
+        int who = 0; double last = 0;
+        for (int k = 0; k < PLAYERS; k++) {
+            uint32_t g = players[k].go, t = g ? go_of(c, players[k].talks) : 0; if (!t || !rt_r32(G_MEM, t) || players[k].talked < last) continue;
+            if (len2(sub(world(c, go_pos(c, g)), world(c, go_pos(c, t)))) < 6) { who = k; last = players[k].talked; }
+        }
+        if (who) { window.who = who; window.at = now; select_only(c, players[who].go, m, n); LOG("player %d talks\n", who + 1); }
+        for (int k = 0; k < PLAYERS; k++) players[k].talks = 0;
+    }
+    was = state;
     if (!window.who || !P->go) {                                     /* the selected one, as ever */
         uint32_t s = 0, theirs = 0; for (int i = 0; i < n && !s; i++) if (is_selected(c, m[i]) && is_alive(c, m[i])) { if (owner(m[i]) > 1) theirs = theirs ? theirs : m[i]; else s = m[i]; }
         if (!s && theirs) {                                          /* picked the one another player has: they change places */
@@ -641,10 +668,10 @@ static int buttons(Ctx *c, int state, uint32_t *m, int n)
         if (hit[8] || hit[9]) { swap(c, hit[8] ? -1 : 1, m, n); return state; }
         if (hit[11] && !first) { window.who = ME; window.at = now; select_only(c, hero, m, n); pad_state.want_inventory++; LOG("player %d looks into the bags\n", ME + 1); }
     }
+    face(c, hero, now);
+    if (up[13] && now - P->since[13] < 0.5) { static const char *const names[] = {"The game's view", "Over the shoulder", "First person"}; uint32_t g[PLAYERS]; if (play_heroes(g) > 2) say("One picture for everybody"); else say("%s", names[view_next()]); }
     if (first) {
-        face(c, hero, now);
-        if (up[13] && now - P->since[13] < 0.5) { static const char *const names[] = {"The game's view", "Over the shoulder", "First person"}; if (many) say("One picture for everybody"); else { pad_state.view = view_next(); say("%s", names[pad_state.view]); } }
-        else if (P->down[13] == 1 && now - P->since[13] > 0.5) {
+        if (P->down[13] == 1 && now - P->since[13] > 0.5) {
             P->down[13] = 2; ext_thiscall(c, 0x4eba6bu, rt_r32(G_MEM, 0x7a0608u), 0, 0); P->played = hero; say(n > 1 ? "The whole party" : "Nobody else is here");
         }
     }
@@ -670,9 +697,9 @@ int play_frame(Ctx *c, int state, uint32_t *m, int n)                 /* state a
         make(c, state, hit); P = players; if (creator_open()) return 4; state = 1;
     }
     static int hello; if (hello != pad_state.hello && state == 1) { hello = pad_state.hello; say("Another controller: press A on it to join in"); }
-    for (int k = 0; k < PLAYERS; k++) { P = &players[k]; if (!k || P->go) state = buttons(c, state, m, n); }
-    for (int k = 0; k < PLAYERS; k++) { P = &players[k]; show_target(c); }
-    P = players; if (P->go) rumble_frame(c); return state;
+    for (int k = 0; k < PLAYERS; k++) { P = &players[k]; view_for(k); if (!k || P->go) state = buttons(c, state, m, n); }
+    for (int k = 0; k < PLAYERS; k++) { P = &players[k]; view_for(k); show_target(c); }
+    P = players; view_for(0); if (P->go) rumble_frame(c); return state;
 }
 uint32_t play_go(int k) { return players[k].go; }
 uint32_t play_spell(Ctx *c, int who)                                  /* the spell that player's character is casting, 0: none */

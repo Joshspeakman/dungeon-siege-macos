@@ -1404,8 +1404,8 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     options.caption = @"Controller: the left stick walks, the right stick turns the camera and zooms. A attacks the marked enemy, or talks, opens and picks up; held, it marks every enemy in range to choose from; "
                        "X and Y cast the two spells, B swaps sword and bow, LT and RT drink health and mana, LB and RB pick another enemy; with LB held the right stick moves the pointer, A and X click. D-pad: left and right "
                        "change the hero, down collects loot, up changes the companions' stance (held: all orders). R3 changes the view, L3 opens the map, "
-                       "Menu pauses, View opens the inventory. In menus and windows the D-pad goes from button to button and A presses it. View and Menu held together quit the game. "
-                       "Up to four can play: another controller joins with A and takes a character of the party, and leaves with Menu held.";
+                       "Menu pauses, View opens the inventory. In menus and windows the D-pad goes from button to button and A presses it; in a shop Y buys and sells. View and Menu held together quit the game. "
+                       "Up to four can play: another controller joins with A and takes a character of the party, and leaves with Menu held. For two the screen splits when they part or pick different views.";
     DSSection *display = [DSSection new], *graphics = [DSSection new], *modsSec = [DSSection new], *updSec = [DSSection new];
     DSRow *crashRow = [DSRow new]; crashRow.title = @"Crash Log"; crashRow.choices = crashlog_choices(); crashRow.index = crashlog_pref_on(saved) ? 0 : 1;
     DSSection *crashSec = [DSSection new]; crashSec.title = @"Crash Log"; crashSec.rows = @[crashRow]; crashSec.caption = CRASHLOG_CAPTION;

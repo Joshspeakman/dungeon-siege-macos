@@ -56,7 +56,7 @@ static int whose(Ctx *c, uint32_t goid)
 {
     for (int k = 0; k < PLAYERS; k++) if (goid && own[k].goid == goid) return k;
     uint32_t go = goid ? ext_thiscall(c, FX("?GetGo@Goid_@@ABEPAVGo@@XZ"), goid, 0, 0) : 0;
-    for (int depth = 0; go && depth < 4; depth++) { int k = play_who(go); if (k >= 0) return k; go = rt_r32(G_MEM, go + 0x64); }   /* what it belongs to */
+    for (int depth = 0; go && depth < 4; depth++) { int k = play_who(go); if (k >= 0) return k; go = ext_thiscall(c, FX("?GetParent@Go@@QBEPAV1@XZ"), go, 0, 0); }   /* what it belongs to */
     return -1;
 }
 static void blow(Ctx *c, int k, uint32_t from, uint32_t to)          /* somebody is wounded by a player */
