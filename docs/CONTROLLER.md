@@ -147,7 +147,7 @@ the first player's goes first. The other views come back when two players are le
 
 **Shops.** In a single-player game the gold is the party's. Every character has their own bags. The shop opens with the bags of the player who
 started the conversation, and what is bought goes there. Y on a thing in the shop buys it, and Y on a thing in the bags
-sells it. LB and RB show another character's bags.
+sells it. LB and RB show another character's bags. When the window closes, everybody plays the character they had.
 
 A save made while several play is an ordinary save. After loading, the controllers that had joined still play.
 

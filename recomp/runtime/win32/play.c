@@ -619,6 +619,8 @@ static void roster(Ctx *c, int state, const uint32_t *m, int n)
     if (!window.who || !P->go) {                                     /* the selected one, as ever */
         uint32_t s = P->go && is_selected(c, P->go) && can_walk(c, P->go) ? P->go : 0, theirs = 0;   /* (one of several: they stay who they were) */
         for (int i = 0; i < n && !s; i++) if (is_selected(c, m[i]) && is_alive(c, m[i])) { if (owner(m[i]) > 1) theirs = theirs ? theirs : m[i]; else s = m[i]; }
+        static int looks; if (looks && state == 1) { looks = 0; if (theirs && P->go) { select_only(c, P->go, m, n); theirs = 0; } }   /* the window is closed: their own one again */
+        if (!s && theirs && state != 1) { looks = 1; theirs = 0; }   /* in a window that is only a look into the other one's bags */
         if (!s && theirs && !P->fell) {                                       /* picked the one another player has: they change places */
             Player *q = &players[owner(theirs) - 1]; uint32_t mine = P->go; P = q; takes(c, mine); P = &players[0]; s = theirs;
         }

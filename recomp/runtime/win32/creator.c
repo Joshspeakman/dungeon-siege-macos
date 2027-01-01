@@ -24,7 +24,7 @@ int heroes_listed(Ctx *c, char (*name)[64], int max);                /* heroes.c
 int pad_walkable(Ctx *c, uint32_t sp, float radius);                 /* pad.c */
 int multiplayer(Ctx *c); int saved_read(Ctx *c); int saved_new_allowed(Ctx *c); int saved_name_taken(Ctx *c, const char *name); int is_host(Ctx *c); uint32_t saved_from(Ctx *c, const char *text, uint32_t party, uint32_t where); uint32_t saved_make(Ctx *c, int i, uint32_t party, uint32_t where);   /* returning.c */
 
-static struct { uint32_t it; int row, edit, own, name_at; char name[MAKE_NAME + 1]; double last; float turn; uint32_t typed; int pick, saved, at, news; } mk;
+static struct { uint32_t it; int row, edit, own, name_at; char name[MAKE_NAME + 1]; double last; float turn; uint32_t typed; int pick, saved, at, news; uint32_t looked; } mk;
 static int drawing;
 
 static const char *template_of(Ctx *c, uint32_t go) { uint32_t t = go ? ext_thiscall(c, FX("?GetTemplateName@Go@@QBEPBDXZ"), go, 0, 0) : 0; return t ? GS(t) : ""; }
@@ -45,6 +45,17 @@ static int choices(Ctx *c, int row)                                  /* how many
 }
 static void step(Ctx *c, int row, int by) { if (choices(c, row) > 1) ext_thiscall(c, by > 0 ? rows[row].next : rows[row].prev, mk.it, 0, 0); }
 static uint32_t dice(uint32_t n) { return n ? arc4random_uniform(n) : 0; }
+static void any_look(Ctx *c)                                         /* of the one that is shown: the choices are numbers (+0x20), and it is dressed once, at the end. The game's arrow does that, and finds trousers that go with the shirt */
+{
+    if (choices(c, MAKE_PANTS) < 2) { for (int r = MAKE_HEAD; r <= MAKE_PANTS; r++) for (uint32_t k = dice((uint32_t)choices(c, r)); k > 0; k--) step(c, r, 1); return; }
+    const char *who = template_of(c, go_by(c, shown()));
+    for (uint32_t p = rt_r32(G_MEM, mk.it + PARTS), e = rt_r32(G_MEM, mk.it + PARTS + 4); p != e; p += 0x24) {
+        uint32_t s = rt_r32(G_MEM, p + 4), n = (rt_r32(G_MEM, p + 0x14) - rt_r32(G_MEM, p + 0x10)) / 8; if (!s || strcasecmp(GS(s), who) || n < 2 || (int32_t)rt_r32(G_MEM, p + 0x20) < 0) continue;
+        rt_w32(G_MEM, p + 0x20, dice(n));
+    }
+    step(c, MAKE_PANTS, 1);
+}
+static void first_look(Ctx *c) { uint32_t i = rt_r32(G_MEM, mk.it + AT); if (i < 32 && !(mk.looked >> i & 1)) { mk.looked |= 1u << i; any_look(c); } }   /* each one has a look of its own, from when it is first seen */
 static const char *const *names_for(Ctx *c, int *n)
 {
     static const char *const man[] = {"Aldric", "Bran", "Corin", "Edric", "Garrick", "Joren", "Kellan", "Merrick", "Osric", "Rowan", "Tobin", "Wystan"},
@@ -91,11 +102,8 @@ int creator_start(Ctx *c, int player, uint32_t hero)
     ext_thiscall(c, 0x4f56dfu, mk.it, 0, 0);                         /* what they can look like */
     if (!G_MEM[mk.it + READY]) { LOG("creator: isn't ready\n"); creator_close(c); return 0; }
     const char *who = template_of(c, hero); int n = choices(c, MAKE_WHO);
-    for (int i = 0; i < n; i++) {                                    /* each one with a look of its own; the first to be shown isn't the hero's double */
-        for (int r = MAKE_HEAD; r <= MAKE_PANTS; r++) for (uint32_t k = dice((uint32_t)choices(c, r)); k > 0; k--) step(c, r, 1);
-        step(c, MAKE_WHO, 1);
-    }
-    if (!strcasecmp(template_of(c, go_by(c, shown())), who)) step(c, MAKE_WHO, 1);
+    if (!strcasecmp(template_of(c, go_by(c, shown())), who)) step(c, MAKE_WHO, 1);   /* the first to be shown isn't the hero's double */
+    if (!mk.pick) first_look(c);
     suggest(c, 0); mk.last = now_s(); mk.typed = pad_state.typed_n; pad_hud.make.player = player; pad_hud.make.open = 1; show(c);
     LOG("creator open for player %d, %d characters\n", player + 1, n); return 1;
 }
@@ -118,7 +126,7 @@ static int pick_frame(Ctx *c, int up, int down, int left, int right, int ok, int
     if (ok && mk.pick == PICK_CANCEL) no = 1;
     if (no) return -1;
     if ((fresh || (ok && mk.pick == PICK_NEW)) && !mk.news) { click(c); note("The chosen World does not allow new characters."); return 0; }
-    if (fresh || (ok && mk.pick == PICK_NEW)) { mk.pick = PICK_NO; click(c); show(c); return 0; }
+    if (fresh || (ok && mk.pick == PICK_NEW)) { mk.pick = PICK_NO; first_look(c); click(c); show(c); return 0; }
     if (ok || done) { if (pad_saved[mk.at].fits) return 1; click(c); note("This character is below the level required for the chosen World."); return 0; }
     if (mk.pick != was || mk.at != at) { click(c); show(c); }
     return 0;
@@ -149,10 +157,10 @@ int creator_frame(Ctx *c, const int *hit)                            /* hit: the
         for (int i = 0; (up || down) && i < MAKE_ROWS; i++) { mk.row = (mk.row + (down ? 1 : MAKE_ROWS - 1)) % MAKE_ROWS; if (pad_hud.make.rows >> mk.row & 1) break; }
         if (left || right) {
             int by = right ? 1 : -1; changed = 1;
-            if (mk.row <= MAKE_PANTS) { step(c, mk.row, by); if (mk.row == MAKE_WHO && !mk.own) suggest(c, 0); }   /* a name of their own stays */
+            if (mk.row <= MAKE_PANTS) { step(c, mk.row, by); if (mk.row == MAKE_WHO) first_look(c); if (mk.row == MAKE_WHO && !mk.own) suggest(c, 0); }   /* a name of their own stays */
             else if (mk.row == MAKE_NAMED) suggest(c, by); else mk.row = mk.row == MAKE_ACCEPT ? MAKE_CANCEL : MAKE_ACCEPT;
         }
-        if (hit[3]) { for (int r = MAKE_HEAD; r <= MAKE_PANTS; r++) for (uint32_t k = dice((uint32_t)choices(c, r)); k > 0; k--) step(c, r, 1); changed = 1; }   /* Y: any look */
+        if (hit[3]) { any_look(c); changed = 1; }   /* Y: any look */
         if (ok) { if (mk.row == MAKE_NAMED) { mk.edit = 1; changed = 1; } else if (mk.row == MAKE_ACCEPT) done = 1; else if (mk.row == MAKE_CANCEL) no = 1; else { step(c, mk.row, 1); if (mk.row == MAKE_WHO && !mk.own) suggest(c, 0); changed = 1; } }
     }
     float turn = (pad_state.p[0].held & PAD_RB ? 1.0f : 0) - (pad_state.p[0].held & PAD_LB ? 1.0f : 0); mk.turn += turn * 3 * (float)dt;
