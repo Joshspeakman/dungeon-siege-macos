@@ -224,8 +224,7 @@ void rt_fldenv(Ctx *c, uint32_t a)
 }
 void rt_fnsave(Ctx *c, uint32_t a)
 {
-    rt_fnstenv(c, a); c->fcw &= ~0x3fu;
-    rt_w32(G_MEM, a, c->fcw | 0xffff0000u);
+    rt_fnstenv(c, a);                                        /* the control word as it was: frstor gives it back */
     for (int k = 0; k < 8; k++) rt_f80_store(G_MEM, a + 28 + 10 * k, ST(k));
     rt_fcw_set(c, 0x37f); c->fsw = 0; c->top = 0;            /* then FNINIT */
 }
