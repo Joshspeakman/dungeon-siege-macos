@@ -844,6 +844,7 @@ int main(int argc, char **argv)
             if (dd && atof(dd) > 100.5) { w32_draw_distance = (float)(atof(dd) / 100.0); w32_hide_seefar = 1;
                 fprintf(stderr, "DungeonSiegeNative: draw distance %.0f%% (an installed SeeFar mod is ignored)\n", atof(dd)); }
         }
+        { void view_init(const char *); view_init(data); }   // the camera's distance of last time
         w32_crash_init(data, DS_BUILD); crashlog_init(data); w32_crash_thread("macOS UI thread");
         NSSetUncaughtExceptionHandler(on_objc_exception);
         ensure_resolution(drive_c);

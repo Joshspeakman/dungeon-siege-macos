@@ -188,7 +188,7 @@ if [ -n "$SAVECOL" ]; then
   [ -d "$DATA/expansion" ] && rsync -a "$DATA/expansion/" "$SAVECOL/Legends of Aranna/"
   [ -d "$DATA/mods" ] && rsync -a "$DATA/mods/" "$SAVECOL/Mods/"
   for d in "Dungeon Siege" "Dungeon Siege LOA"; do [ -d "$DOCS/$d" ] && rsync -a "$DOCS/$d/" "$SAVECOL/Saves/$d/"; done
-  [ -f "$DATA/launcher.plist" ] && mkdir -p "$SAVECOL/Settings" && cp "$DATA/launcher.plist" "$SAVECOL/Settings/"
+  for f in launcher.plist camera.txt; do [ -f "$DATA/$f" ] && mkdir -p "$SAVECOL/Settings" && cp "$DATA/$f" "$SAVECOL/Settings/"; done
   cat > "$SAVECOL/README.txt" <<EOF
 Dungeon Siege Native collection, saved $(date '+%Y-%m-%d'). To set up a Mac from it:
   git clone <this project> && cd dungeon-siege-macos && ./install.sh --collection "/path/to/this folder"
@@ -216,7 +216,9 @@ if [ -n "$COL" ]; then
   for d in "Dungeon Siege" "Dungeon Siege LOA"; do      # saves and settings, unless this Mac already has its own
     if [ -d "$COL/Saves/$d" ] && [ ! -d "$DOCS/$d" ]; then mkdir -p "$DOCS"; rsync -a "$COL/Saves/$d/" "$DOCS/$d/"; echo "== restored $d saves and settings"; fi
   done
-  if [ -f "$COL/Settings/launcher.plist" ] && [ ! -f "$DATA/launcher.plist" ]; then mkdir -p "$DATA"; cp "$COL/Settings/launcher.plist" "$DATA/"; fi
+  for f in launcher.plist camera.txt; do
+    if [ -f "$COL/Settings/$f" ] && [ ! -f "$DATA/$f" ]; then mkdir -p "$DATA"; cp "$COL/Settings/$f" "$DATA/"; fi
+  done
 fi
 if [ -n "$YH$LOA$MODS$BENCH" ]; then
   [ -z "$YH" ] || yesterhaven

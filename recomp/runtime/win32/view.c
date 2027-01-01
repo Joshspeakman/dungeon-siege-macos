@@ -387,9 +387,30 @@ static int splitting(Ctx *c, Shot game, float tx, double now, double dt)
     }
     halves.blend = fmaxf(0, fminf(1, halves.blend + (halves.wanted ? 1 : -1) * (float)(dt / 0.6))); return SPLIT();
 }
+/* How far behind the hero each player has put the camera, in metres, is kept in the data folder (camera.txt), one line for
+ * each player. It is written once it has stood still for a moment. */
+static char pulls_file[1024]; static float pulls_kept[PLAYERS];
+void view_init(const char *data_dir)                                 /* before the game runs (host/main.m) */
+{
+    snprintf(pulls_file, sizeof pulls_file, "%s/camera.txt", data_dir); FILE *f = fopen(pulls_file, "r"); if (!f) return;
+    char line[128]; int k; float m;
+    while (fgets(line, sizeof line, f)) if (sscanf(line, "player %d: %f", &k, &m) == 2 && k >= 1 && k <= PLAYERS && m > 0.1f && m < 1000)
+        pulls_kept[k - 1] = cams[k - 1].pull = fmaxf(PULL_IN, fminf(PULL_OUT, logf(m / views[VIEW_SHOULDER].back)));
+    fclose(f);
+}
+static void keep_pulls(double now)
+{
+    static float last[PLAYERS]; static double at; int changed = 0;
+    for (int k = 0; k < PLAYERS; k++) { if (cams[k].pull != last[k]) { last[k] = cams[k].pull; at = now; } changed |= fabsf(cams[k].pull - pulls_kept[k]) > 0.005f; }
+    if (!changed || now - at < 0.3 || !pulls_file[0]) return;
+    for (int k = 0; k < PLAYERS; k++) pulls_kept[k] = cams[k].pull;
+    char tmp[1040]; snprintf(tmp, sizeof tmp, "%s.new", pulls_file); FILE *f = fopen(tmp, "w"); if (!f) return;
+    for (int k = 0; k < PLAYERS; k++) fprintf(f, "player %d: %.2f\n", k + 1, views[VIEW_SHOULDER].back * expf(cams[k].pull));
+    int bad = ferror(f); if (fclose(f) || bad || rename(tmp, pulls_file)) remove(tmp); else LOG("the camera's distances are kept\n");
+}
 static void shoot(Ctx *c)
 {
-    uint32_t eng = ENGINE(), cam = eng ? rt_r32(G_MEM, eng + 0x3c) : 0, ref = ref_node(); double now = now_s(), dt = now - last_t; last_t = now; V = cams;
+    uint32_t eng = ENGINE(), cam = eng ? rt_r32(G_MEM, eng + 0x3c) : 0, ref = ref_node(); double now = now_s(), dt = now - last_t; last_t = now; V = cams; keep_pulls(now);
     if (!pad_state.connected) cams[0].view = VIEW_CLASSIC;
     int had = nmates; nmates = pad_state.connected && pad_state.in_game && pad_hero ? play_heroes(mates) : 0; int all = nmates > 1; if (all != shared) LOG("%s\n", all ? "one picture for everybody" : "the picture is the first player's again");
     if (all != shared || (had > 2) != (nmates > 2)) { if (all && nmates == 2 && cams[0].view) cams[0].on = 0; else cams[0].glide_due = 1; }

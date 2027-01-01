@@ -153,11 +153,12 @@ A save made while several play is an ordinary save. After loading, the controlle
 
 ## The views
 
-Over the shoulder the camera stays behind the hero, and comes closer where a wall is in the way. With the right stick held
-in, the left stick moves it from 2 m to 12 m behind, down for further away, and the hero stands until the left stick is let
-go. Each player has a distance of their own, and it stays until the game is quit. In first person the hero
-isn't drawn, and there are no hands or weapons to see. In both, the camera turns to an enemy when it is attacked, unless
-the hero walks or the right stick is used. The view changes only the picture. A save made in any view is an ordinary save.
+Over the shoulder the camera stays behind the hero, and comes closer where a wall is in the way. With the right stick
+held in, the left stick moves it from 2 m to 12 m behind, down for further away, and the hero stands until the left
+stick is let go. Each player has a distance of their own. It is remembered for the next time, in `camera.txt` in the
+data folder; without that file it is 4 m. In first person the hero isn't drawn, and there are no hands or weapons to
+see. In both, the camera turns to an enemy when it is attacked, unless the hero walks or the right stick is used. The
+view changes only the picture. A save made in any view is an ordinary save.
 
 The game was made to be seen from above. In the two closer views fog stands in for the sky, some buildings have no
 ceiling, textures are coarse up close, and plants can fill the picture.
