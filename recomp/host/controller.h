@@ -97,9 +97,10 @@ static void pad_press(int b, uint32_t bit, int state)
     int vk = 0;
     const uint32_t own = pad_state.players > 1 ? PAD_LT | PAD_RT | PAD_LEFT | PAD_RIGHT | PAD_DOWN : 0;   // with others at the screen each does these for their own character
     int clicks = pad_state.pointer && (bit & (PAD_A | PAD_X));
+    if (pad_hud.keys.open) { pad_state.keyed[b]++; return; }             // the keyboard on the screen is open (runtime/win32/keys.c)
     if (state == 4 || (state == 1 && (bit & (played | own)) && !clicks)) { pad_state.p[0].press[b]++; return; }
     if (state != 1 && pad_state.stops && (bit & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT))) { pad_state.nav[b - 6]++; return; }   // to the next thing in the menu that way (menus.c)
-    if (bit == PAD_A) { pad_down[b].what = DO_CLICK; pad_click(0, 1); return; }
+    if (bit == PAD_A) { pad_down[b].what = DO_CLICK; pad_click(0, 1); if (state != 1) pad_state.clicked++; return; }
     if (bit == PAD_X) { pad_down[b].what = DO_RCLICK; pad_click(1, 1); return; }
     if (bit == PAD_Y && state == 2 && pad_state.trades) { pad_down[b].what = DO_TRADE; pad_key(0x11, 1); pad_click(0, 1); return; }   // Ctrl and a click: bought, or sold, at once
     if ((bit & (PAD_LT | PAD_RT)) && state != 1) return;
@@ -234,9 +235,10 @@ static void pad_other(int k, int state, int turned, PadIn *all)
     volatile PadPlayer *p = &pad_state.p[k]; PadIn in = pad_read(slots[k], slot_prev[k]); double now = CACurrentMediaTime();
     uint32_t hit = in.raw & ~slot_prev[k], up = slot_prev[k] & ~in.raw; slot_prev[k] = in.raw; if (turned) slot_mask[k] |= in.raw;
     slot_mask[k] &= in.raw; float len = sqrtf(in.lx * in.lx + in.ly * in.ly), rlen = sqrtf(in.rx * in.rx + in.ry * in.ry);
-    p->turn = p->look = p->zoom = 0;
+    p->turn = p->look = p->zoom = 0; if (hit & PAD_A) pad_state.by = k;
     if (state != 1) {
-        p->x = p->y = 0; pad_pull(k, 0, 0, NULL, NULL); p->held = 0; slot_menu[k] = 0; all->raw |= in.raw & ~slot_mask[k];
+        p->x = p->y = 0; pad_pull(k, 0, 0, NULL, NULL); p->held = 0; slot_menu[k] = 0; if (pad_hud.keys.open && pad_hud.keys.player != k) return;
+        all->raw |= in.raw & ~slot_mask[k];
         if (len > sqrtf(all->lx * all->lx + all->ly * all->ly)) { all->lx = in.lx; all->ly = in.ly; }
         if (rlen > sqrtf(all->rx * all->rx + all->ry * all->ry)) { all->rx = in.rx; all->ry = in.ry; }
         return;
@@ -257,12 +259,15 @@ static void pad_tick(int here, double dt)
 {
     static uint32_t prev, bags; static int was;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    int state = ts.tv_sec + ts.tv_nsec / 1e9 - pad_state.seen < 0.5 ? pad_state.in_game : 0, turned = (state == 1) != (was == 1); was = state;   // (the world stands still: a menu, a load)
+    static int keys; int had = keys; keys = pad_hud.keys.open;           // the keyboard on the screen: as a panel of ours, and only for the one who opened it
+    int state = keys ? 4 : ts.tv_sec + ts.tv_nsec / 1e9 - pad_state.seen < 0.5 ? pad_state.in_game : 0, turned = (state == 1) != (was == 1); was = state;   // (the world stands still: a menu, a load)
     rumble_tick(here && state == 1);
     PadIn in = {0};
     if (here) {
         for (int k = 1; k < PLAYERS; k++) if (pad_state.refused >> k & 1) { if (pad_state.p[k].joined) { pad_leave(k); pad_sort(); } pad_state.refused &= ~(1u << k); }
-        pad_joins(state); in = pad_read(slots[0], slot_prev[0]); slot_prev[0] = in.raw; slot_mask[0] &= in.raw; in.raw &= ~slot_mask[0];
+        if (!keys) pad_joins(state); in = pad_read(slots[0], slot_prev[0]); if (in.raw & ~slot_prev[0] & PAD_A) pad_state.by = 0;
+        slot_prev[0] = in.raw; if (had && !keys) for (int k = 0; k < PLAYERS; k++) slot_mask[k] = slot_prev[k];   // what is still down when it closes is not for what comes after it
+        slot_mask[0] &= in.raw; in.raw &= ~slot_mask[0]; if (keys && pad_hud.keys.player) in = (PadIn){0};
         for (int k = 1; k < PLAYERS; k++) if (pad_state.p[k].joined) pad_other(k, state, turned, &in);
     }
     for (int i = 0; i < 4; i++) if (taps[i].vk && CACurrentMediaTime() - taps[i].at > 0.06) { pad_key(taps[i].vk, 0); taps[i].vk = 0; }
@@ -285,7 +290,7 @@ static void pad_tick(int here, double dt)
         if (bit == PAD_LB && lb) { if (!is) { if (lb == 1) pad_press(b, bit, state); lb = 0; } continue; }
         if (is && !was) since[b] = now;
         if (bit & both) {                                               // on letting go, held down for a moment
-            int menu = bit == PAD_MENU && state && since[b] && is && !together && now - since[b] > 0.5;   // held: the game's own menu
+            int menu = bit == PAD_MENU && state && !keys && since[b] && is && !together && now - since[b] > 0.5;   // held: the game's own menu
             if (menu) { pad_down[b].what = DO_KEY; pad_down[b].vk = 0x1b; pad_key(0x1b, 1); tapped[b] = now; since[b] = 0; }
             else if (was && !is && !together && since[b]) { pad_press(b, bit, state); tapped[b] = now; }
             else if (pad_down[b].what && now - tapped[b] > 0.06) pad_release(b);

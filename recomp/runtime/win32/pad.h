@@ -41,6 +41,9 @@ typedef struct {
     uint32_t typed_n;       /* host: how many so far */
     int stops;              /* game: how many things there are to point at in the menu or window that is open (menus.c); the D-pad goes from one to the next */
     uint32_t nav[4];        /* host: how often the D-pad was pressed for that: up, down, left, right */
+    uint32_t clicked;       /* host: how often A was pressed in a menu or window: on a text box that opens the keyboard on the screen (keys.c) */
+    int by;                 /* host: the player who pressed A last */
+    uint32_t keyed[16];     /* host: while that keyboard is open, how often each button of the player who has it has gone down. Nobody's buttons do anything else then */
     uint32_t to;            /* game: one more each time the pointer is to be moved by by_x, by_y (game pixels) */
     int by_x, by_y;
     int trades;             /* game: a shop is open: Y buys and sells */
@@ -57,6 +60,24 @@ extern volatile PadState pad_state;
  * screen, where the engine puts a smaller picture. */
 enum { MAKE_WHO, MAKE_HEAD, MAKE_SKIN, MAKE_HAIR, MAKE_SHIRT, MAKE_PANTS, MAKE_NAMED, MAKE_ACCEPT, MAKE_CANCEL, MAKE_ROWS };
 enum { MAKE_NAME = 14, MAKE_W = 720, MAKE_H = 292, MAKE_BOX_X = 230, MAKE_BOX_Y = 56, MAKE_BOX_W = 260, MAKE_BOX_H = 180 };
+/* The keyboard on the screen (keys.c): four rows of keys, the letters in Windows-1252, a space is no key; under them the row of KEY_CAPITALS.. */
+enum { KEYS_LETTERS, KEYS_SIGNS, KEYS_ACCENTS, KEYS_NUMBERS, KEYS_PAGES };
+enum { KEY_ROWS = 4, KEY_COLS = 10, KEYS_TEXT = 90 };
+enum { KEY_CAPITALS, KEY_PAGE, KEY_SPACE, KEY_DELETE, KEY_DONE, KEY_ACTIONS };   /* each under two keys */
+static const char keys_rows[KEYS_PAGES][KEY_ROWS][KEY_COLS + 1] __attribute__((unused)) = {
+    {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-.,"},
+    {"!?.,:;'\"&@", "()[]{}<>/\\", "+-*=_%#$^~", "`|\xa2\xa3\xa7\xb0\xbf\xa1\xab\xbb"},
+    {"\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9", "\xea\xeb\xec\xed\xee\xef\xf1\xf2\xf3\xf4", "\xf5\xf6\xf8\xf9\xfa\xfb\xfc\xfd\xff\xdf", "   \x9c\x9a\xf0\xfe   "},
+    {"   123    ", "   456    ", "   789    ", "   .0:    "}};
+typedef struct {
+    int open, player;       /* whose */
+    char title[32], text[KEYS_TEXT + 2];
+    int caret, given;       /* before which letter; the text was suggested, and the first letter takes its place */
+    int row, col, page, caps, next;   /* next: the page that comes after this one */
+    uint32_t idle;          /* bit k: KEY_CAPITALS + k does nothing in this box */
+    uint8_t off[KEY_ROWS * KEY_COLS];   /* the box doesn't take this one */
+    int middle, top, bottom;   /* where the box is, in game pixels; 0: it is the new character's name */
+} PadKeys;
 /* What the host draws over the game for the controller (host/pad_hud.h), written on the game's thread (play.c) */
 enum { ORDERS = 10 };       /* three ways to move, three to fight, four to pick a target; clockwise from the upper left */
 typedef struct {
@@ -77,12 +98,13 @@ typedef struct {
     int many;               /* there is a choice of whom */
     struct {                /* a character is being made: */
         int open, player;   /* for whom */
-        int row, edit;      /* MAKE_*; the name is written letter by letter */
+        int row;            /* MAKE_* */
         uint32_t rows;      /* the rows where there is something to choose (bit k) */
         char name[MAKE_NAME + 2];
         char note[64];      /* why it can't be, in place of the help */
         int pick, saved, at, news;   /* a saved character is being picked: PICK_*, how many there are, which one; new ones are allowed */
     } make;
+    PadKeys keys;           /* the keyboard on the screen is open */
 } PadHud;
 extern volatile PadHud pad_hud;
 /* The saved characters of a multiplayer game (returning.c), for the same window: "Select Character" */

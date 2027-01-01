@@ -96,12 +96,12 @@ static void hud_middle(CGContextRef g, const HudFont *f, NSString *s, int x, int
 static void hud_end(CGContextRef g, CALayer *l) { CGImageRef im = CGBitmapContextCreateImage(g); l.contents = (__bridge id)im; CGImageRelease(im); CGContextRelease(g); }
 
 // ---------------------------------------------------------------- what is shown
-static CALayer *hud_root, *hud_box, *hud_say, *hud_panel, *hud_make, *hud_down[PLAYERS];
+static CALayer *hud_root, *hud_box, *hud_say, *hud_panel, *hud_make, *hud_keys, *hud_down[PLAYERS];
 static CALayer *hud_layer(void) { CALayer *l = [CALayer layer]; l.magnificationFilter = l.minificationFilter = kCAFilterLinear; [hud_root addSublayer:l]; return l; }
 static void hud_build(NSView *v)
 {
     hud_root = [CALayer layer]; hud_root.zPosition = 100; [v.layer addSublayer:hud_root];
-    hud_box = hud_layer(); hud_say = hud_layer(); hud_panel = hud_layer(); hud_make = hud_layer(); for (int k = 0; k < PLAYERS; k++) hud_down[k] = hud_layer();
+    hud_box = hud_layer(); hud_say = hud_layer(); hud_panel = hud_layer(); hud_make = hud_layer(); hud_keys = hud_layer(); hud_keys.zPosition = 1; for (int k = 0; k < PLAYERS; k++) hud_down[k] = hud_layer();
 }
 static void hud_place(CALayer *l, int x, int y, int w, int h, double u, CGSize sz) { l.frame = CGRectMake(x * u, sz.height - (y + h) * u, w * u, h * u); }   // u: points of the window for one of the game's
 #define HUD_TOP 28                                       // below the line where the game writes its messages
@@ -194,8 +194,7 @@ static void hud_maker(const PadHud *h, double u, CGSize sz)   // "Create New Cha
     hud_middle(g, &hud_small, @"Enter Hero Name", L + LW / 2, ny - 20); hud_frame(g, L + 18, ny, LW - 36, 24);
     hud_draw(g, over ? HOVER_L : ARROW_L, L, ny + 4, 0, 0); hud_draw(g, over ? HOVER_R : ARROW_R, L + LW - 16, ny + 4, 0, 0);
     hud_middle(g, &hud_small, name, L + LW / 2, ny + 6);
-    if (h->make.edit) { CGContextSetRGBFillColor(g, 1, 1, 1, 1); CGContextFillRect(g, CGRectMake(L + LW / 2 + hud_width(&hud_small, name) / 2 + 1, MAKE_H - ny - 19, 1, 13)); }
-    hud_middle(g, &hud_small, h->make.edit ? @"Up and down: Letter" : over ? @"A: Write it" : @"", L + LW / 2, ny + 32); if (h->make.edit) hud_middle(g, &hud_small, @"Right: Next     A: Done", L + LW / 2, ny + 47);
+    if (over) hud_middle(g, &hud_small, @"A: Write it", L + LW / 2, ny + 32);
     // the looks
     hud_frame(g, R, by, RW, bh);
     for (int i = 0; i <= MAKE_PANTS; i++) {
@@ -207,6 +206,34 @@ static void hud_maker(const PadHud *h, double u, CGSize sz)   // "Create New Cha
     hud_middle(g, &hud_small, h->make.note[0] ? @(h->make.note) : @"D-pad: Choose     LB, RB: Turn     Y: Random look     Menu: Accept     B: Cancel", MAKE_W / 2, MAKE_H - 21);
     hud_end(g, hud_make); uint32_t mw, mh; dsr_mode_size(&mw, &mh); hud_place(hud_make, (int)mw / 2 - MAKE_W / 2, (int)mh / 2 - MAKE_H / 2, MAKE_W, MAKE_H, u, sz);
 }
+static void hud_keyboard(const PadHud *h, int half, double u, CGSize sz)   // the keyboard on the screen: the text, the keys, and what can be done with it, each with its button (runtime/win32/keys.c)
+{
+    enum { KEY = 32, STEP = 36, EDGE = 14, W = 2 * EDGE + KEY_COLS * STEP - 4, TITLE = 12, FIELD = 36, KEYS = 68, ACTS = KEYS + KEY_ROWS * STEP + 2, TALL = ACTS + 46 };
+    const PadKeys *k = &h->keys; static NSString *const pages[] = {@"Letters", @"Signs", @"Accents", @"Numbers"}; CGContextRef g = hud_begin(W, TALL); hud_frame(g, 0, 0, W, TALL); hud_draw(g, F_FILL, 2, 2, W - 4, TALL - 4);
+    NSString *title = @(k->title); int lamp = hud_width(&hud_text, title) / 2 + 26; hud_middle(g, &hud_text, title, W / 2, TITLE);
+    hud_part(g, &hud_lamp[k->player], 0, 0, 16, 16, W / 2 - lamp, TITLE - 1, 16, 16); hud_part(g, &hud_lamp[k->player], 0, 0, 16, 16, W / 2 + lamp - 16, TITLE - 1, 16, 16);
+    hud_frame(g, EDGE, FIELD, W - 2 * EDGE, 24);                         // the text; of a long one the end that is written at
+    NSString *all = [[NSString alloc] initWithCString:k->text encoding:NSWindowsCP1252StringEncoding] ?: @"", *s = all; int room = W - 2 * EDGE - 20, from = 0, caret = k->caret < 0 || k->caret > (int)all.length ? (int)all.length : k->caret;
+    while (from < caret && hud_width(&hud_text, [all substringWithRange:NSMakeRange((NSUInteger)from, (NSUInteger)(caret - from))]) > room) from++;
+    s = [all substringFromIndex:(NSUInteger)from]; while (s.length && hud_width(&hud_text, s) > room) s = [s substringToIndex:s.length - 1];
+    if (k->given && s.length) { CGContextSetRGBFillColor(g, 0.25, 0.4, 0.2, 1); CGContextFillRect(g, CGRectMake(EDGE + 7, TALL - FIELD - 20, hud_width(&hud_text, s) + 6, 16)); }   // suggested: the first letter takes its place
+    hud_write(g, &hud_text, s, EDGE + 10, FIELD + 5);
+    int x = EDGE + 10 + hud_width(&hud_text, [all substringWithRange:NSMakeRange((NSUInteger)from, (NSUInteger)(caret - from))]); CGContextSetRGBFillColor(g, 1, 1, 1, 1); CGContextFillRect(g, CGRectMake(x + (k->given ? 4 : 1), TALL - FIELD - 19, 1, 14));
+    for (int r = 0; r < KEY_ROWS; r++) for (int c = 0; c < KEY_COLS; c++) {
+        uint8_t ch = (uint8_t)keys_rows[k->page][r][c]; if (ch == ' ') continue;
+        int at = k->row == r && k->col == c, b = at ? H_LT : B_LT, px = EDGE + c * STEP, py = KEYS + r * STEP; char t[2] = {(char)ch, 0}; NSString *one = [[NSString alloc] initWithCString:t encoding:NSWindowsCP1252StringEncoding] ?: @"";
+        if (k->caps && ![one isEqualToString:@"ß"]) one = one.uppercaseString;
+        CGContextSetAlpha(g, k->off[r * KEY_COLS + c] ? 0.3 : 1); hud_draw(g, b, px, py, 0, 0); hud_draw(g, b + 2, px + KEY - 16, py, 0, 0); int fine = k->page == KEYS_ACCENTS; hud_middle(g, fine ? &hud_text : &hud_large, one, px + KEY / 2, py + (fine ? 9 : 6));   // the large letters have no good small accents
+        CGContextSetAlpha(g, 1);
+    }
+    NSString *const words[KEY_ACTIONS] = {k->caps ? @"Small" : @"Capitals", pages[k->next], @"Space", @"Delete", @"Done"}, *const by[KEY_ACTIONS] = {@"LB", @"RB", @"Y", @"X", @"Menu"};
+    for (int i = 0; i < KEY_ACTIONS; i++) { int px = EDGE + i * 2 * STEP; CGContextSetAlpha(g, k->idle >> i & 1 ? 0.3 : 1); hud_plate(g, k->row == KEY_ROWS && k->col / 2 == i, words[i], px, ACTS, 2 * STEP - 4); hud_middle(g, &hud_small, by[i], px + STEP - 2, ACTS + 18); }
+    CGContextSetAlpha(g, 1); hud_end(g, hud_keys);
+    uint32_t mw, mh; dsr_mode_size(&mw, &mh); int side = !half || k->player > 1 ? 0 : (k->player == 0) == (half == 1) ? -1 : 1, top = k->bottom ? k->top : (int)mh / 2 - MAKE_H / 2, low = k->bottom ? k->bottom : top + MAKE_H;
+    int at = (int)mw / 2 + side * (int)mw / 4 - W / 2, y = low + 10; if (!side && k->bottom) at = k->middle - W / 2; if (at > (int)mw - W - 4) at = (int)mw - W - 4; if (at < 4) at = 4;
+    if (y + TALL > (int)mh - 4) y = k->bottom && top - 10 - TALL >= 4 ? top - 10 - TALL : (int)mh - TALL - 4;   // under the box, else over it, else at the bottom
+    hud_place(hud_keys, at, y, W, TALL, u, sz);
+}
 static void hud_update(NSView *v)
 {
     static uint32_t seq = ~0u; static CGSize size; static uint32_t wide; static int bars; if (!v.layer || hud_ready != 1) return;
@@ -216,12 +243,13 @@ static void hud_update(NSView *v)
     for (int k = 0; k < PLAYERS; k++) there += h.players >> k & 1;
     h.p[0].target[sizeof h.p[0].target - 1] = 0; name = live && there < 2 && h.p[0].target[0] && pad_state.in_game == 1;   // one player only: with several, the rings on the ground say who is after what
     double left = live ? h.say_until - now : 0; int downs = 0, half = pad_state.split; static int halves; for (int k = 0; k < PLAYERS; k++) if (live && h.p[k].down && !h.make.open && pad_state.in_game == 1) downs |= 1 << k;
-    if (!hud_root) { if (!live || (!name && !downs && left <= 0 && !h.orders && !h.make.open)) return; hud_build(v); }
+    int keys = pad_state.connected && h.keys.open; h.keys.title[sizeof h.keys.title - 1] = h.keys.text[sizeof h.keys.text - 1] = 0;   // in the front end, too
+    if (!hud_root) { if (!keys && (!live || (!name && !downs && left <= 0 && !h.orders && !h.make.open))) return; hud_build(v); }
     CGSize sz = v.bounds.size; uint32_t mw, mh; dsr_mode_size(&mw, &mh); if (!mw || !mh) return;
     int changed = seq != h.seq || !CGSizeEqualToSize(size, sz) || wide != mw || half != halves; halves = half; seq = h.seq; size = sz; wide = mw;
     double u = fmin(sz.width / mw, sz.height / mh); CGRect in = CGRectMake((sz.width - mw * u) / 2, (sz.height - mh * u) / 2, mw * u, mh * u); sz = in.size;   // where the game's picture is (main.m: as large as fits)
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    hud_root.hidden = !name && !downs && left <= 0 && !(live && (h.orders || h.make.open));
+    hud_root.hidden = !keys && !name && !downs && left <= 0 && !(live && (h.orders || h.make.open));
     if (!hud_root.hidden) {
         hud_root.frame = in; int bar = h.p[0].foe ? (int)(h.p[0].life * 256) : -1; hud_box.hidden = !name;
         if (name && (changed || bar != bars)) { bars = bar; hud_target(&h, (int)mw / 2, u, sz); }
@@ -233,6 +261,7 @@ static void hud_update(NSView *v)
         hud_say.opacity = left <= 0 || h.orders || h.make.open ? 0 : left < 0.4 ? left / 0.4 : 1;
         hud_panel.hidden = !(live && h.orders); if (changed && h.orders) hud_orders(&h, u, sz);
         hud_make.hidden = !(live && h.make.open); if (changed && h.make.open) (h.make.pick ? hud_picker : hud_maker)(&h, u, sz);
+        hud_keys.hidden = !keys; if (changed && keys) hud_keyboard(&h, live ? half : 0, u, sz);
     }
     [CATransaction commit];
 }

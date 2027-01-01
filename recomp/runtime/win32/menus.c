@@ -156,18 +156,47 @@ static void step(Ctx *c, int dx, int dy)
     if (k < 0) return;
     go_to(&stops[k]); LOG("menus: %s, line %d, at %d %d\n", TEXT(stops[k].w + NAME), stops[k].row, way.x, way.y);
 }
+/* ---------------------------------------------------------------- the keyboard on the screen (keys.c) */
+void keys_frame(Ctx *c); void keys_for_box(Ctx *c, uint32_t box, const char *name); int keys_open(void);
+int menus_has(uint32_t box)                                          /* that text box is still there to be written in */
+{
+    uint32_t shell = SHELL(), nil = W(0x7a70ccu); if (!shell) return 0;
+    for (uint32_t i = W(shell + 4), to = W(shell + 8); i < to; i += 4) {
+        uint32_t f = W(i); if (!B(f + 2) || !B(f + 0x7b)) continue;
+        uint32_t st[64], n = W(W(f + 0x38) + 4); int sp = 0;
+        while (n != nil || sp) { while (n != nil && sp < 64) { st[sp++] = n; n = W(n + 8); } n = st[--sp]; uint32_t w = W(n + 0x10); n = W(n); if (w == box) return B(w + VISIBLE) && B(w + ENABLED) && W(w + KIND) == EDITBOX; }
+    }
+    return 0;
+}
+static char after[48];
+void menus_after(const char *box) { snprintf(after, sizeof after, "%s", box); }
+static int at_pointer(void)                                          /* the stop under the pointer, the smallest one */
+{
+    int x = (int)W(SHELL() + 0x78), y = (int)W(SHELL() + 0x7c), at = -1;
+    for (int i = 0; i < nstops; i++) { Stop *s = &stops[i]; if (x >= s->l && x < s->r && y >= s->t && y < s->b && (at < 0 || (s->r - s->l) * (s->b - s->t) < (stops[at].r - stops[at].l) * (stops[at].b - stops[at].t))) at = i; }
+    return at;
+}
 void menus_frame(Ctx *c)                                              /* at the end of every picture (ddraw.c), in and out of the world */
 {
-    static uint32_t seen[4]; static double looked;
-    if (!pad_state.connected || !SHELL()) return;
+    static uint32_t seen[4], clicked; static double looked; keys_frame(c);
+    if (!pad_state.connected || !SHELL()) { clicked = pad_state.clicked; return; }
     double now = now_s(); int in_world = now - pad_state.seen < 0.5, playing = in_world && (pad_state.in_game == 1 || pad_state.in_game == 4), pressed = 0;
     if (playing) way.on = 0; under_way();
     for (int k = 0; k < 4; k++) pressed |= seen[k] != pad_state.nav[k];
+    int click = clicked != pad_state.clicked; clicked = pad_state.clicked;
+    if (keys_open()) { for (int k = 0; k < 4; k++) seen[k] = pad_state.nav[k]; return; }
     if (playing) { pad_state.stops = 0; for (int k = 0; k < 4; k++) seen[k] = pad_state.nav[k]; return; }
-    if (!pressed && now - looked < 0.1 && now >= looked) return;
+    if (!pressed && !click && !after[0] && now - looked < 0.1 && now >= looked) return;
     looked = now; uint32_t mw, mh; void dsr_mode_size(uint32_t *, uint32_t *); dsr_mode_size(&mw, &mh);
     uint32_t m[16]; party = in_world ? party_members(c, m, 16) : 0;
     look(c, W(SHELL() + 0x3c) != 0, (int)mw, (int)mh);   /* +0x30: the things in hand */
     pad_state.stops = nstops;
+    if (click) { int at = at_pointer(); if (at >= 0 && W(stops[at].w + KIND) == EDITBOX) { keys_for_box(c, stops[at].w, TEXT(stops[at].w + NAME)); return; } }
+    if (after[0]) {                                                  /* the text is written: on to what comes after it */
+        static const char *const then[][2] = {{"name_edit_box", "button_next"}, {"loadsave_game_name_edit_box", "button_save_okay"}, {"internet_player_name_edit_box", "ip_edit_box"}, {"ip_edit_box", "button_connect"}};
+        const char *to = "ok"; for (size_t i = 0; i < sizeof then / sizeof *then; i++) if (!strcmp(after, then[i][0])) to = then[i][1];
+        for (int i = 0; i < nstops; i++) { const char *nm = TEXT(stops[i].w + NAME); if (to[2] ? !strcmp(nm, to) : W(stops[i].w + KIND) == BUTTON && strstr(nm, "_ok")) { go_to(&stops[i]); LOG("menus: after %s to %s\n", after, nm); break; } }
+        after[0] = 0;
+    }
     for (int k = 0; k < 4; k++) if (seen[k] != pad_state.nav[k]) { seen[k] = pad_state.nav[k]; if (nstops) { step(c, (k == 3) - (k == 2), (k == 1) - (k == 0)); break; } }
 }

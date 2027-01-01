@@ -61,6 +61,29 @@ The first press goes to an item in the bags, a line of the list, or the main but
 D-pad goes past its first or last visible line. To move an item, press A on it, go to its new place and press A again:
 while an item is held, the D-pad goes square by square through the bags, and to the worn items and the portraits.
 
+## Writing with a controller
+
+Press A on a text box and a small keyboard opens beside it: for a hero's name, the name of a saved game, the player and game
+name online, a host's address, a password, and the chat before a multiplayer game starts.
+
+| Button | |
+|---|---|
+| D-pad or a stick | To the next key. Held, it goes on |
+| A | The key |
+| X | Delete. Held, it goes on |
+| Y | Space |
+| LB | Capitals and small letters. Names begin with a capital by themselves |
+| RB | Letters, signs, accents |
+| Menu | Done. The pointer goes to the button that comes next, such as Save or Next. In the chat it sends the line |
+| B | Closes it, with the text as it was before |
+
+A name on a green ground is a suggestion, and the first letter takes its place. Keys the box doesn't take are grey. For an
+address there are numbers only.
+
+The keyboard belongs to the player who opened it: the lamps beside its title have their color, the other controllers do
+nothing until it is closed, and in split screen it is in their half. A real keyboard writes in the same box at the same time.
+The game's chat during play opens with a key on a real keyboard only.
+
 ## Rumble
 
 Each player's own controller rumbles for what their character does and for what happens to them:
@@ -116,7 +139,7 @@ open.
 |---|---|
 | D-pad or a stick, up and down | Character, head, skin, hair, shirt, pants, name, Accept, Cancel |
 | D-pad or a stick, left and right | Change it |
-| A on the name | Write it letter by letter: up and down change the letter, right adds one, left takes one away, A is done |
+| A on the name | Opens the [keyboard on the screen](#writing-with-a-controller) |
 | LB, RB | Turn the character |
 | Y | A random look |
 | Menu | Accept |
@@ -239,6 +262,8 @@ another order while walking, the walk waits until that is done or the stick is t
   The game also moves the camera by the party's place of the frame before. With frames of unequal length the characters
   then hop to and fro on the screen and look doubled, so the camera is given the party's place in the same frame, right
   after it has moved (`GoParty::Update`). `DS_STOCK_CAMERA=1` keeps the game's own.
+- `recomp/runtime/win32/keys.c` is the keyboard on the screen. It gives the game's text box its own key messages, and asks
+  the box which letters it takes. The table of keys is in `pad.h`, and `pad_hud.h` draws it.
 - `recomp/runtime/win32/menus.c` finds what can be pointed at in the windows that are open, by looking through the game's own
   window list the way the game does for the mouse. A press picks the nearest thing that way, and the host moves the pointer
   there. The game sees an ordinary mouse.

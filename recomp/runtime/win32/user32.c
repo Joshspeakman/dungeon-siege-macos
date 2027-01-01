@@ -621,6 +621,11 @@ IMPL(user32, GetDlgItemInt) { RET(0, 4); }
 
 /* for the host backend */
 uint32_t w32_window_tid(uint32_t hwnd) { Win *w = W(hwnd); return w ? w->tid : 0; }
+void w32_tap_return(void)                                            /* the Return key, pressed and let go, for the window in front (keys.c) */
+{
+    uint32_t h = active_hwnd, tid = h ? w32_window_tid(h) : 0; if (!tid) return;
+    w32_post(tid, h, 0x100, 13, 0x1c0001u); w32_post(tid, h, 0x102, 13, 0x1c0001u); w32_post(tid, h, 0x101, 13, 0xc01c0001u);
+}
 void w32_window_client_origin(uint32_t hwnd, int *x, int *y) { Win *w = W(hwnd); *x = *y = 0; if (w) client_origin(w, x, y); }
 uint32_t w32_active_window(void) { return active_hwnd; }
 uint32_t w32_top_window(void) { return active_hwnd; }
