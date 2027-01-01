@@ -41,6 +41,16 @@ either, or for a Windows host without DirectPlay's own UPnP support:
   player joins it, and the host gives out its address on that network. Nothing needs to be forwarded, and the game
   behaves as if everyone were on one LAN (both the Network and Internet screens work).
 
+## Joining a game that has begun
+
+The game allows this when the host has ticked **Allow players to join game in progress** (Game Settings in the staging
+area, or Options in the running game). It is off by default, and the game then isn't in anybody's list once it has begun.
+
+## Several players at one Mac
+
+Up to four people with controllers can play at one Mac, as the host or as guests, and each brings a character of their
+own. See [CONTROLLER.md](CONTROLLER.md#several-players-in-a-multiplayer-game).
+
 ## Windows and Linux players
 
 Mac and PC players can be in the same game, in either direction (tested against the original game on Linux through
@@ -122,7 +132,7 @@ a session over loopback with simulated packet loss. `recomp/tests/dp8fuzz.c` is 
 
   A native Windows PC hasn't been tried yet, but it uses the same Microsoft DirectPlay.
 - Joining players' own heroes respond faster to clicks: about 0.2 s instead of 0.5 s on a LAN in tests.
-- Known limit: two copies of the app on the *same* Mac can join each other, but the joiner's world may not
-  load. Use two machines.
+- Two copies of the app on the same Mac can play together. Each needs a data folder of its own.
+- Legends of Aranna works the same way: hosting, joining, playing together and the saved characters.
 - Known quirk: when a player joins, the host's chat shows "… has entered the game" followed by "… has left the game",
   although the player stays in the game.

@@ -243,6 +243,7 @@ views, over the shoulder and first person. Its D-pad goes through the menus and 
 shaking ground. Up to four players can share the screen, each with a controller and a
 character of the party, and can join or leave at any time. For two players the screen splits when they walk apart or pick
 different camera views, and joins again when they meet. A player who joins when nobody is free makes a new character.
+The same works in multiplayer worlds and online, as host or guest, with each player's own saved characters.
 The buttons are listed in [docs/CONTROLLER.md](docs/CONTROLLER.md).
 
 A new single-player game offers the characters of the multiplayer game too: the dwarf and the skeleton, and in Legends of
@@ -345,10 +346,10 @@ builds play together ([docs/MULTIPLAYER.md](docs/MULTIPLAYER.md#windows-and-linu
 - **Multiplayer:**
   - Cross-play was tested against the Windows game running on Linux through Proton with Microsoft's own DirectPlay, in
     both directions and over the internet; a native Windows PC hasn't been tried yet.
-  - Two copies of the app on the *same* Mac can join each other, but the joiner's world may not load. Use two machines.
   - When a player joins, the host's chat shows "... has entered the game" followed by "... has left the game",
     although the player stays.
-  - Legends of Aranna multiplayer: hosting and starting a game work on one Mac; playing together hasn't been tested.
+  - Several players at one Mac in an online game were tested between Macs. Windows hosts and guests haven't been tried with
+    that yet.
 - **Around the Notch** uses a borderless window rather than macOS full screen.
 - **The front-end menus** are 800×600 by the game's design and are shown with bars at the sides; the game world uses
   the chosen resolution.

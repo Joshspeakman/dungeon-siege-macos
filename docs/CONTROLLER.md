@@ -145,11 +145,33 @@ apart. Windows, the portraits and the compass are there once, over both halves. 
 down more steeply where rock is in the way, and stops a player who would leave the picture. Any right stick turns it, and
 the first player's goes first. The other views come back when two players are left.
 
-**Shops.** The gold is the party's, and every character has their own bags. The shop opens with the bags of the player who
+**Shops.** In a single-player game the gold is the party's. Every character has their own bags. The shop opens with the bags of the player who
 started the conversation, and what is bought goes there. Y on a thing in the shop buys it, and Y on a thing in the bags
 sells it. LB and RB show another character's bags.
 
 A save made while several play is an ordinary save. After loading, the controllers that had joined still play.
+
+Roofs and upper floors open for whoever steps under them, in the shared picture as well as in each half. When two players
+are on different floors of a house, the screen splits. The map takes the whole screen.
+
+## Several players in a multiplayer game
+
+Two to four people at one Mac can play a multiplayer world together, in both games, as the host or as guests in somebody
+else's game. The players at other computers see all of their characters, with names and faces.
+
+- Joining works as above: Menu or A on another controller. If there are saved multiplayer characters, a list of them comes
+  first. Y makes a new one. A character can be in the game once. The world goes on while the window is open.
+- Every player's character is saved in a file of its own, like the first player's, and can be taken to other multiplayer
+  games, by any player.
+- The host's rules count for everybody at the Mac: new characters only, and the level a world asks for.
+- Everybody has gold of their own, and shops take it from the one who buys.
+- Somebody who dies drops what the host's setting says. A brings them back as a ghost, and the gravestone or a few minutes
+  make them whole, as in the original.
+- In the corner the heroes of the players at other computers are below one's own characters.
+- The game's summary at the end lists the first character of each computer.
+
+On a guest's Mac the host's game makes the new character, so it can take a moment to appear. This has been tested between
+Macs. Windows hosts and guests haven't been tried with more than one player at the Mac.
 
 ## The views
 
@@ -189,12 +211,17 @@ another order while walking, the walk waits until that is done or the stick is t
 - `recomp/runtime/win32/view.c` has the views, the shared one and the two halves. Right before a frame is drawn the game's camera is put in our
   place, and it is put back as soon as the frame is drawn, before the game does anything else. For two halves the world is
   drawn twice in one frame, each time with that player's camera, into that half of the screen (`ddraw.c`).
+  Each hero has a list of the roofs and floors that are open around them. Each half is drawn with its player's list, and in
+  the shared picture what is open in one of them is open.
 - `recomp/host/pad_hud.h` draws the names, the messages and the orders panel over the game. They are put together from the
   game's own frames, buttons, lamps, life bar and letters, read from its `Objects.dsres`, at the size of its own windows.
 - `recomp/runtime/win32/creator.c` has the new character. The game's own character screen (`UICharacterSelect`) is made a
   second time for as long as the window is open. Its functions list the characters, change their looks and draw the one
   shown. The one that is accepted is cloned into the party (`GoDb::SCloneGo`, `GoParty::RSAddMemberNow`) with the same
   textures, head and name. A portrait isn't in a save, so it is taken again after loading.
+- `recomp/runtime/win32/returning.c` has what multiplayer adds: the saved characters, the purses, and a guest's characters. A
+  saved character comes in by the game's own import (`Player::RSImportCharacter`) with its text from the `.dsparty` file.
+  On a guest's Mac a new one is written down as such a text, and the host is asked to make it (`GoDb::RSCloneGo`).
 - `recomp/runtime/win32/pad.c` does the walking, once a frame at `WorldTime::Update`. The game only knows "move to a
   place", so while the stick is held each character is ordered to a place up to 4.5 m ahead (`GoMind::RSMove`, the order a
   click on the ground gives), and letting go gives the game's Stop (`GoMind::RSStop`). For the leader the ground ahead is
