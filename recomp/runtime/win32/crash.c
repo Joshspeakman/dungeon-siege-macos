@@ -267,6 +267,7 @@ static void write_locks(int fd)
         if (k < d) dprintf(fd, "    (levels above %u not recorded)\n", k);
     }
 }
+int w32_crash_caught(void) { return nswallowed; }                         /* how many different errors the game caught itself */
 static void write_swallowed(int fd)
 {
     int n = nswallowed; if (!n) return;

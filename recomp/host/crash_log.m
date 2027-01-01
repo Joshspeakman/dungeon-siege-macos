@@ -663,16 +663,19 @@ static void show_report_alert(NSString *title, NSString *path)
     else crashlog_show(title, path);
 }
 /* The game ended with a Windows exception code (0xC0000005...) or a fault without a runtime report of its own this
- * session: one is written now, so the crash log has something to show. Ordinary exit codes are left alone (games quit
- * with codes of their own). Returns the report for game_thread to show, or 0. */
+ * session: one is written now, so the crash log has something to show. The same for an error in the start-up that the
+ * game caught itself. Ordinary exit codes are left alone (games quit with codes of their own). Returns the report for game_thread to show, or 0. */
 static const char *crashlog_unreported(const char *msg)
 {
     if (!crashlog_dir[0] || !crashlog_enabled(@(crashlog_dir))) return 0;
     const char *last = w32_crash_last_path();
     if (last && strstr(last, "/crash-")) return last;                    /* a crash this session, already reported */
     unsigned long code = !strncmp(msg, "exit ", 5) ? strtoul(msg + 5, 0, 10) : 0;
-    if (code < 0xC0000000ul) return 0;
-    char why[200]; snprintf(why, sizeof why, "The game ended with Windows exception %#lx.", code);
+    int w32_crash_caught(void), start = code == 0x4641494cul && w32_crash_caught();   /* 'FAIL' (x86 00417c2b): a step of the start-up failed, here by an error the game's own handler caught; it quits without a word */
+    if (code < 0xC0000000ul && !start) return 0;
+    char why[200];
+    if (start) snprintf(why, sizeof why, "The game could not start: an error in its start-up, which it caught, and then it quit. The error is under ERRORS SWALLOWED.");
+    else snprintf(why, sizeof why, "The game ended with Windows exception %#lx.", code);
     return w32_crash_report("crash", why, 0, 0);
 }
 #endif
