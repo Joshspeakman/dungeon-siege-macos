@@ -183,12 +183,15 @@ uint32_t creator_make(Ctx *c, uint32_t hero)                         /* the new 
     if (mk.pick) { go = saved_make(c, mk.at, party, place_beside(c, hero, s)); c->esp = esp; return go; }
     memset(GP(s), 0, 64); if (!who || !pc || !db) { c->esp = esp; return 0; }
     if (!is_host(c)) {                                               /* a guest's Mac can't make one: the host does, from a text like that of a saved character */
-        static const uint32_t part[3] = {0x4f69e3, 0x4f68aa, 0x4f6c1e}; char of[3][200], text[1800];
+        static const uint32_t part[3] = {0x4f69e3, 0x4f68aa, 0x4f6c1e}; char of[3][200], text[2400];
         for (uint32_t i = 0; i < 3; i++) { uint32_t str = s + 16 + 8 * i; ext_thiscall(c, part[i], mk.it, 1, &str); uint32_t t = rt_r32(G_MEM, str); snprintf(of[i], sizeof of[i], "%s", t ? GS(t) : ""); ext_thiscall(c, STRING_FREE, str, 0, 0); }
         int o = snprintf(text, sizeof text, "[member]\n{\n\ttemplate_name = %s;\n\tscreen_name = \"%s\";\n\tcustom_head = %s;\n\tgold = 30;\n\tselected_active_location = il_active_melee_weapon;\n\t[inventory]\n\t{\n",
                          template_of(c, who), mk.name, *of[2] ? of[2] : "default");
         static const char *const kit[3][3] = {{"es_feet", "il_main", "bo_bo_le_light"}, {"es_spellbook", "il_main", "book_glb_magic_01"}, {"es_weapon_hand", "il_active_melee_weapon", "dg_g_d_1h_fun"}};   /* what everybody begins with, in both games */
         for (int i = 0; i < 3; i++) o += snprintf(text + o, sizeof text - (size_t)o, "\t\t[%d]\n\t\t{\n\t\t\tequip_slot = %s;\n\t\t\tinv_location = %s;\n\t\t\ttemplate_name = %s;\n\t\t}\n", i, kit[i][0], kit[i][1], kit[i][2]);
+        o += snprintf(text + o, sizeof text - (size_t)o, "\t}\n\t[skills]\n\t{\n");
+        static const char *const skill[8] = {"strength", "dexterity", "intelligence", "melee", "ranged", "nature_magic", "combat_magic", "uber"};
+        for (int i = 0; i < 8; i++) o += snprintf(text + o, sizeof text - (size_t)o, "\t\t%s_level = %d;\n\t\t%s_xp = 0;\n", skill[i], i < 3 ? 10 : 0, skill[i]);
         o += snprintf(text + o, sizeof text - (size_t)o, "\t}\n\t[skins]\n\t{\n");
         for (int i = 0; i < 2; i++) if (*of[i]) o += snprintf(text + o, sizeof text - (size_t)o, "\t\t%d = %s;\n", i, of[i]);
         snprintf(text + o, sizeof text - (size_t)o, "\t}\n}\n"); go = saved_from(c, text, party, place_beside(c, hero, s)); c->esp = esp; return go;
