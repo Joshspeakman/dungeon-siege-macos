@@ -182,7 +182,7 @@ up in the launcher next time.
 | **Graphics: Shadows** | Which characters cast shadows: Off, Simple (round shadows), Party Complex (true shadows for your party; as shipped) or All Complex. |
 | **Graphics: Shadow Detail** | The size of each character's shadow silhouette: Original (64 pixels, as shipped), 128, 256 (default), 512, 1024. Larger shadows are sharper, especially at high resolutions, and use a little more GPU memory and time. |
 | **Graphics: Shadow Edges** | Original (hard edges, as shipped), Soft (default) or Softer: a light filter that smooths the edges of character shadows. |
-| **Options: Controller** | On (default) or Off: a game controller plays the game ([CONTROLLER.md](CONTROLLER.md)). |
+| **Options: Controller** | On (default), On without rumble, or Off: a game controller plays the game ([CONTROLLER.md](CONTROLLER.md)). |
 
 [Game Mode](https://support.apple.com/en-us/105118) requires macOS 14 or later and macOS full screen.
 **Hide the Notch** uses macOS full screen; **Around the Notch** uses a borderless window without Game Mode.

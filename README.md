@@ -18,12 +18,13 @@ is the exact build it supports. There are two ways to install:
 - **Build from source** with `./install.sh` (below): also installs from the GOG offline installer or a Steam depot,
   adds Legends of Aranna, mods, Yesterhaven and the benchmark in one command, and installs the Nightly app.
 
-**Status: beta.** The single-player campaign, multiplayer (with Mac and Windows players) and the Legends of Aranna
-expansion all play; see [Known issues](#known-issues).
-[Beta 3](https://github.com/Joshspeakman/dungeon-siege-macos/releases/tag/beta-3) is the first drag-and-drop download:
-a ready-made app with a setup window in the game's look that builds the game from the folder you drop on it, and
-updates itself from the releases page. It also adds native EAX environmental audio (the launch window's Environmental Audio row)
-and runtime fixes. Every release is on the [releases page](https://github.com/Joshspeakman/dungeon-siege-macos/releases).
+**Version 1.0.** The single-player campaign, multiplayer (with Mac and Windows players) and the Legends of Aranna
+expansion all play; see [Known issues](#known-issues). New in 1.0: game controllers, two more camera views, up to four
+players at one Mac, split screen for two, and online games with several players on each Mac. Every release is on the
+[releases page](https://github.com/Joshspeakman/dungeon-siege-macos/releases), and the guides are in the
+[wiki](https://github.com/Joshspeakman/dungeon-siege-macos/wiki).
+
+[![The trailer for version 1.0 (1:50)](media/trailer.jpg)](https://github.com/Joshspeakman/dungeon-siege-macos/releases/download/v1.0/Dungeon-Siege-for-macOS-Trailer.mp4)
 
 From source:
 
@@ -40,13 +41,36 @@ Keep the clone in a path without spaces: the current compile scripts split sourc
 
 The step-by-step guide is **[docs/INSTALL.md](docs/INSTALL.md)**. The sections below summarise it.
 
+## Controllers and couch co-op
+
+- **Controllers.** Any controller macOS supports (Xbox, PlayStation, Switch Pro, MFi). The stick walks the hero, holding
+  A aims, X and Y cast, and the D-pad goes through every menu, shop and inventory. It rumbles with blows and shaking
+  ground.
+- **Three camera views.** The game's own, over the shoulder with a distance you set, and first person. Press the right
+  stick to change.
+- **Up to four players at one Mac.** Press A on another controller to join, at any time. A new player takes a companion or
+  makes a character, and can leave whenever they like.
+- **Split screen for two.** The screen splits when two players walk apart or pick different views, and joins again when
+  they meet. Each player has their own camera.
+- **Online too.** Several people at one Mac can host or join an internet game together, each with their own saved
+  character, in Dungeon Siege and in Legends of Aranna.
+
+The buttons and the details are in [docs/CONTROLLER.md](docs/CONTROLLER.md).
+
+| | |
+|---|---|
+| ![Split screen, one player in the game's view and one in first person](media/screenshots/screenshot-06-split-screen.jpg) | ![Over the shoulder](media/screenshots/screenshot-07-over-the-shoulder.jpg) |
+| ![Four players](media/screenshots/screenshot-09-four-players.jpg) | ![Aiming with A held](media/screenshots/screenshot-08-aiming.jpg) |
+| ![A joining player makes a character](media/screenshots/screenshot-10-new-character.jpg) | ![The orders panel](media/screenshots/screenshot-11-orders.jpg) |
+| ![An online game with two players on each side](media/screenshots/screenshot-12-online.jpg) | ![First person](media/screenshots/screenshot-13-first-person.jpg) |
+
 ## Screenshots
 
 | | |
 |---|---|
 | ![The launch window](media/screenshots/screenshot-launcher.png) | ![Opening](media/screenshots/screenshot-01-opening.jpg) |
 | ![Farm bridge](media/screenshots/screenshot-02-farm-bridge.jpg) | ![Farm river](media/screenshots/screenshot-03-farm-river.jpg) |
-| ![Character create](media/screenshots/screenshot-05-character-create.jpg) |  |
+| ![Main menu](media/screenshots/screenshot-04-main-menu.jpg) | ![Character create](media/screenshots/screenshot-05-character-create.jpg) |
 
 ## Requirements
 
@@ -238,13 +262,8 @@ network, and the firewall (if it is on) whether it may accept incoming connectio
 
 In the game the mouse or trackpad controls the cursor, a two-finger click is a right click, sliding two
 fingers forward or back zooms, and sliding them left or right turns the camera. The game's keyboard shortcuts work as on Windows; **Cmd+Tab** switches away and **Cmd+Q** quits.
-A controller works too: it walks, targets the nearest enemy, casts, gives the companions orders, and has two more camera
-views, over the shoulder and first person. Its D-pad goes through the menus and windows, and it rumbles with blows and
-shaking ground. Up to four players can share the screen, each with a controller and a
-character of the party, and can join or leave at any time. For two players the screen splits when they walk apart or pick
-different camera views, and joins again when they meet. A player who joins when nobody is free makes a new character.
-The same works in multiplayer worlds and online, as host or guest, with each player's own saved characters.
-The buttons are listed in [docs/CONTROLLER.md](docs/CONTROLLER.md).
+Controllers, the camera views and several players at one Mac: see
+[Controllers and couch co-op](#controllers-and-couch-co-op).
 
 A new single-player game offers the characters of the multiplayer game too: the dwarf and the skeleton, and in Legends of
 Aranna also the half giant and the two Utraeans. On the character screen they are the next ones after the farmers.
@@ -291,6 +310,8 @@ Built from source: delete `~/Applications/Dungeon Siege Native.app` (and `Dungeo
 
 ## Features
 
+- **Controllers, three camera views, couch co-op for four and split screen for two**, offline and online: see
+  [Controllers and couch co-op](#controllers-and-couch-co-op).
 - **Native performance.** The game's own code runs as optimised arm64 with no translation layer. The frame rate follows
   your display (60 Hz, or 120 Hz on ProMotion screens), with Unlimited for faster hardware, and frame pacing stays
   steady. The heaviest calculation in big battles (vertex lighting) runs as native code with identical results.
@@ -348,8 +369,8 @@ builds play together ([docs/MULTIPLAYER.md](docs/MULTIPLAYER.md#windows-and-linu
     both directions and over the internet; a native Windows PC hasn't been tried yet.
   - When a player joins, the host's chat shows "... has entered the game" followed by "... has left the game",
     although the player stays.
-  - Several players at one Mac in an online game were tested between Macs. Windows hosts and guests haven't been tried with
-    that yet.
+  - Several players at one Mac in an online game were tested between two copies of the Mac app. Windows hosts and guests
+    haven't been tried with that yet.
 - **Around the Notch** uses a borderless window rather than macOS full screen.
 - **The front-end menus** are 800×600 by the game's design and are shown with bars at the sides; the game world uses
   the chosen resolution.
@@ -422,6 +443,7 @@ developer builds and test switches: [recomp/README.md](recomp/README.md).
 | Document | Contents |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Installing, the Steam edition, backups, Nightly, every launcher setting, troubleshooting |
+| [docs/CONTROLLER.md](docs/CONTROLLER.md) | Controller buttons, aiming, orders, camera views, several players at one Mac, split screen |
 | [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) | LAN and internet games, router ports, playing with Windows and Linux PCs, security |
 | [docs/LEGENDS-OF-ARANNA.md](docs/LEGENDS-OF-ARANNA.md) | The expansion: installing, keys, what works |
 | [docs/MODS.md](docs/MODS.md) | Adding and choosing mods, credits |

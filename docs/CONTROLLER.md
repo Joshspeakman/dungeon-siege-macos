@@ -171,7 +171,7 @@ else's game. The players at other computers see all of their characters, with na
 - The game's summary at the end lists the first character of each computer.
 
 On a guest's Mac the host's game makes the new character, so it can take a moment to appear. This has been tested between
-Macs. Windows hosts and guests haven't been tried with more than one player at the Mac.
+two copies of the Mac app. Windows hosts and guests haven't been tried with more than one player at the Mac.
 
 ## The views
 

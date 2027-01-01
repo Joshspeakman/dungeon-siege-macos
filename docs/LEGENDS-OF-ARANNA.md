@@ -74,8 +74,8 @@ Not done yet, or simplified:
   are kept) but not yet tried in a shop.
 - Options: the expansion's extra pages work and are remembered: Enable Selection Rings, Voice Overs (spoken dialogue
   on or off) and Voice Over Volume (dialogue's own volume; Voice Volume is then the characters' other sounds).
-- Multiplayer: hosting a Legends of Aranna game, creating or importing a character and starting in Arhok works
-  (tested on one Mac); playing together with other players has not been tested yet. In the staging area,
+- Multiplayer: hosting, joining and playing together work between copies of the Mac app, also with several players at
+  one Mac. In the staging area,
   "Import DS Character..." offers your Dungeon Siege characters and "Import DS LOA Character..." your Legends of
   Aranna ones.
 - The "Attack Area" key (Shift) attacks what is under the pointer, or the ground there, like the base game's Attack key;
