@@ -185,8 +185,8 @@ uint32_t creator_make(Ctx *c, uint32_t hero)                         /* the new 
     if (!is_host(c)) {                                               /* a guest's Mac can't make one: the host does, from a text like that of a saved character */
         static const uint32_t part[3] = {0x4f69e3, 0x4f68aa, 0x4f6c1e}; char of[3][200], text[2400];
         for (uint32_t i = 0; i < 3; i++) { uint32_t str = s + 16 + 8 * i; ext_thiscall(c, part[i], mk.it, 1, &str); uint32_t t = rt_r32(G_MEM, str); snprintf(of[i], sizeof of[i], "%s", t ? GS(t) : ""); ext_thiscall(c, STRING_FREE, str, 0, 0); }
-        int o = snprintf(text, sizeof text, "[member]\n{\n\ttemplate_name = %s;\n\tscreen_name = \"%s\";\n\tcustom_head = %s;\n\tgold = 30;\n\tselected_active_location = il_active_melee_weapon;\n\t[inventory]\n\t{\n",
-                         template_of(c, who), mk.name, *of[2] ? of[2] : "default");
+        int o = snprintf(text, sizeof text, "[member]\n{\n\ttemplate_name = %s;\n\tscreen_name = \"%s\";\n\tcustom_head = %s;\n\tgold = %d;\n\tselected_active_location = il_active_melee_weapon;\n\t[inventory]\n\t{\n",
+                         template_of(c, who), mk.name, *of[2] ? of[2] : "default", strncmp(template_of(c, who), "dsx_mp_", 7) ? 30 : 80);   /* (as in their templates; dsx_mp_: Legends of Aranna's) */
         static const char *const kit[3][3] = {{"es_feet", "il_main", "bo_bo_le_light"}, {"es_spellbook", "il_main", "book_glb_magic_01"}, {"es_weapon_hand", "il_active_melee_weapon", "dg_g_d_1h_fun"}};   /* what everybody begins with, in both games */
         for (int i = 0; i < 3; i++) o += snprintf(text + o, sizeof text - (size_t)o, "\t\t[%d]\n\t\t{\n\t\t\tequip_slot = %s;\n\t\t\tinv_location = %s;\n\t\t\ttemplate_name = %s;\n\t\t}\n", i, kit[i][0], kit[i][1], kit[i][2]);
         o += snprintf(text + o, sizeof text - (size_t)o, "\t}\n\t[skills]\n\t{\n");

@@ -721,13 +721,14 @@ static uint32_t s_jat_approach, s_jat_none, s_qt_underattack;
  * expansion's engine would have them: hidden unless their feature is in use ---- */
 #define UI_FIND_WINDOW 0x6e06d3u      /* UIWindow* UIShell::FindUIWindow(const char* name, const char* interface) */
 static int ui_wrapping;
-static void ui_show_window(Ctx *c, const char *name, int show)
+static void ui_show_window_in(Ctx *c, const char *name, const char *in, int show)   /* in: the interface, or 0 for the first that has such a window */
 {
-    uint32_t esp = c->esp, n = scratch(c, 64); snprintf((char *)GP(n), 64, "%s", name);
-    uint32_t a[2] = {n, 0}, w = ext_thiscall(c, UI_FIND_WINDOW, UISHELL, 2, a);
+    uint32_t esp = c->esp, n = scratch(c, 128); snprintf((char *)GP(n), 64, "%s", name); snprintf((char *)GP(n + 64), 64, "%s", in ? in : "");
+    uint32_t a[2] = {n, in ? n + 64 : 0}, w = ext_thiscall(c, UI_FIND_WINDOW, UISHELL, 2, a);
     if (w && !G_MEM[w + 0x108] != !show) { uint32_t v = !!show; ext_thiscall(c, rt_r32(G_MEM, rt_r32(G_MEM, w) + 0x48), w, 1, &v); }   /* SetVisible */
     scratch_end(c, esp);
 }
+#define ui_show_window(c, name, show) ui_show_window_in(c, name, 0, show)
 #define ui_hide_window(c, name) ui_show_window(c, name, 0)
 static void ui_hide_group(Ctx *c, const char *group)
 {
@@ -750,6 +751,7 @@ static void ui_expansion_fixups(Ctx *c)
     sell_button_text(c);
     for (int i = 1; i <= 8; i++) {   /* the "transformed" mark on the portraits of transformed party members */
         snprintf(n, sizeof n, "awp_transformed_portrait_%d", i); ui_show_window(c, n, i <= np && is_transformed(c, m[i - 1]));
+        ui_show_window_in(c, n, "team_portraits", 0);   /* the other players' heroes in a multiplayer game have the same mark */
         /* ShowGroup reveals this expansion-only orange warning, but the base party manager never updates it: kept
          * hidden until offscreen-attack tracking exists (health warning, unconscious and death overlays are separate) */
         snprintf(n, sizeof n, "awp_portrait_offscreen_attack_%d", i); ui_hide_window(c, n);
