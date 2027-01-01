@@ -165,6 +165,8 @@ else's game. The players at other computers see all of their characters, with na
   games, by any player.
 - The host's rules count for everybody at the Mac: new characters only, and the level a world asks for.
 - Everybody has gold of their own, and shops take it from the one who buys.
+- The portraits in the corner are those of everybody in the game, also of a second, third or fourth player at another
+  computer. There are seven places for the others.
 - Somebody who dies drops what the host's setting says. A brings them back as a ghost, and the gravestone or a few minutes
   make them whole, as in the original.
 - In the corner the heroes of the players at other computers are below one's own characters.

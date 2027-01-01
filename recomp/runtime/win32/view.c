@@ -445,6 +445,39 @@ static void world_end(Ctx *c)                                        /* the firs
     }
     c->esp += 8;
 }
+/* The names over the heroes and the labels of what lies on the ground are windows of the interface. The game asks where on the
+ * screen a place is seen (0x6665e2: SiegePos::, V3 *) and takes its one camera for it. With two halves it is the half where the
+ * place is seen, by the camera that half was drawn with; of both, the one whose player is nearer. What neither sees goes off
+ * the screen. 0x5aebc1 and 0x6798aa: the game leaves out the names of heroes who aren't in the piece of the world loaded round
+ * the first player (Go +0x68: the pieces somebody is in) or whom its camera doesn't see; who calls tells that it is about a name. */
+int view_label(Ctx *c, uint32_t addr)
+{
+    if (!SPLIT() || !pad_state.split || nmates != 2 || two.w <= 0 || two.h <= 0) return 0;
+    uint32_t esp = c->esp, ebx = c->ebx, esi = c->esi, edi = c->edi, ebp = c->ebp, ecx = c->ecx, out = ARG(0);
+    if (addr == 0x5aebc1u) { if (rt_r32(G_MEM, esp) != 0x4a660du) return 0; c->eax = rt_r32(G_MEM, ecx + 0x68) != 0; c->esp = esp + 4; return 1; }
+    if (addr == 0x6798aau) { if (rt_r32(G_MEM, esp) != 0x4a664au && rt_r32(G_MEM, esp) != 0x4ee9c3u) return 0; c->eax = 0; c->esp = esp + 12; return 1; }
+    Place at; memcpy(&at, GP(ecx), 16); if (!at.node || at.node == NO_NODE()) return 0;
+    V3 p = of(c, &at), r = {-4096, -4096, 0}; float best = 1e9f;
+    for (int i = 0; i < 2; i++) {
+        int k = halves_who(i); Cam *v = &cams[k]; if (!v->on || !v->drawn[0].node || v->drawn[0].node == NO_NODE() || !(v->tx > 0) || !(v->ty > 0)) continue;
+        V3 eye = of(c, &v->drawn[0]), f = unit(sub(of(c, &v->drawn[1]), eye)), right = unit((V3){f.z, 0, -f.x}), up = {f.y * right.z - f.z * right.y, f.z * right.x - f.x * right.z, f.x * right.y - f.y * right.x}, d = sub(p, eye);
+        float z = dot(d, f); if (z < 0.1f) continue;
+        float x = dot(d, right) / (z * v->tx) - two.off[i], y = dot(d, up) / (z * v->ty); if (fabsf(x) > 1 || fabsf(y) > 1) continue;
+        V3 to = sub(p, world(c, go_pos(c, mates[i]))); float far = dot(to, to); if (far >= best) continue;
+        int on_right = k ? !halves.right : halves.right; best = far;
+        r.x = (float)two.w * (on_right ? 0.75f : 0.25f) + x * (float)two.w / 4; r.y = (float)two.h / 2 * (1 - y);
+    }
+    w_v3(out, r); c->eax = out; c->ebx = ebx; c->esi = esi; c->edi = edi; c->ebp = ebp; c->esp = esp + 8; return 1;
+}
+/* In multiplayer another function places the names (0x4ee85d), of everybody who stands on ground near the first player's hero:
+ * eax has the pieces of the world that ground is in (SiegeNode +0x108), [ebp-0x48] the piece round that hero (its bit at +8). */
+void view_names(Ctx *c)
+{
+    if (!SPLIT() || !pad_state.split || nmates != 2) return;
+    uint32_t in = c->eax, first = rt_r32(G_MEM, c->ebp - 0x48), ecx = c->ecx, edx = c->edx, esp = c->esp;
+    for (int i = 0; i < 2; i++) { uint32_t f = around(c, mates[i]); if (f && (in & rt_r32(G_MEM, f + 8))) in |= rt_r32(G_MEM, first + 8); }
+    c->eax = in; c->ecx = ecx; c->edx = edx; c->esp = esp;
+}
 static float apart_now(Ctx *c) { V3 d = sub(world(c, go_pos(c, mates[0])), world(c, go_pos(c, mates[1]))); return sqrtf(dot(d, d)); }
 /* Whether there are two halves, and how far apart they have come. 1: there are. */
 static int splitting(Ctx *c, Shot game, float tx, double now, double dt)

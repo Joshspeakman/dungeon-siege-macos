@@ -280,10 +280,38 @@ static void others_below(Ctx *c, int n)
     int by = theirs && place ? (int)rt_r32(G_MEM, place + 0x64) - (int)rt_r32(G_MEM, theirs + 0x64) : 0; if (!by) return;
     uint32_t d[3] = {gpstr(c, "team_portraits"), 0, (uint32_t)by}; ext_thiscall(c, FX("?ShiftInterface@UIShell@@QAEXABV?$gpbstring@DU?$char_traits@D@std@@V?$allocator@D@2@@@HH@Z"), rt_r32(G_MEM, 0x7a065cu), 3, d); LOG("the others' portraits move by %d\n", by);
 }
-static uint32_t others_hero(Ctx *c, int k)                           /* of the k-th player, when that is somebody at another machine */
+static int party_of(Ctx *c, uint32_t pl, uint32_t at[8])              /* where a player's party keeps its heroes (each place has a Go): all who play at that machine */
 {
-    uint32_t sv = rt_r32(G_MEM, 0x7a05ecu), p = sv ? rt_r32(G_MEM, sv + 4) + 4 * (uint32_t)k : 0, pl = sv && p < rt_r32(G_MEM, sv + 8) ? rt_r32(G_MEM, p) : 0;
-    uint32_t id = pl && pl != rt_r32(G_MEM, sv + 0x14) ? rt_r32(G_MEM, pl + 0x60) : 0, go = id && id != NOBODY ? ext_thiscall(c, FX("?GetGo@Goid_@@ABEPAVGo@@XZ"), id, 0, 0) : 0; return go;
+    uint32_t pa = pl ? ext_thiscall(c, 0x5628bdu, pl, 0, 0) : 0; int n = 0; if (!pa) return 0;
+    for (uint32_t p = rt_r32(G_MEM, pa + 0x88); p < rt_r32(G_MEM, pa + 0x8c) && n < 8; p += 4) if (rt_r32(G_MEM, p)) at[n++] = p;
+    return n;
+}
+static int others_heroes(Ctx *c, uint32_t *m, int most)              /* everybody's who plays at another machine */
+{
+    uint32_t sv = rt_r32(G_MEM, 0x7a05ecu), at[8]; int n = 0; if (!sv) return 0;
+    for (uint32_t p = rt_r32(G_MEM, sv + 4); p < rt_r32(G_MEM, sv + 8); p += 4) {
+        uint32_t pl = rt_r32(G_MEM, p); if (!pl || pl == rt_r32(G_MEM, sv + 0x14)) continue;
+        int k = party_of(c, pl, at); for (int i = 0; i < k && n < most; i++) m[n++] = rt_r32(G_MEM, at[i]);
+    }
+    return n;
+}
+/* The game gives every other player one place of that panel (0x517ebb counts them, 0x5182e8 fills it again when their number has
+ * changed), for the first hero of the party. Here everybody has one, as long as there are places (seven); those after the first
+ * from the moment there is a picture of them (creator_portraits). */
+static int with_face(Ctx *c, uint32_t pl, uint32_t at[8])
+{
+    int n = party_of(c, pl, at), k = n > 0; for (int i = 1; i < n; i++) { uint32_t actor = rt_r32(G_MEM, rt_r32(G_MEM, at[i])); if (actor && rt_r32(G_MEM, actor + 0x20)) at[k++] = at[i]; }
+    return k;
+}
+void creator_corner(Ctx *c, uint32_t addr)
+{
+    static uint32_t none; static int next, again; uint32_t at[8], eax = c->eax, ecx = c->ecx, edx = c->edx, esp = c->esp;
+    if (addr == 0x517f54u) { int n = with_face(c, rt_r32(G_MEM, c->esi), at); if (n > 1) c->ebx += (uint32_t)n - 1; if (c->ebx > 6) c->ebx = 6; }   /* (one is added next) */
+    else if (addr == 0x518444u) {                                    /* eax: the place of the first; [ebp-0x10]: the player's in the list; +0x1c: how many places are filled */
+        int n = with_face(c, rt_r32(G_MEM, rt_r32(G_MEM, c->ebp - 0x10)), at); if (!none) none = heap_alloc(w32_process_heap, 8, 4);
+        if (rt_r32(G_MEM, rt_r32(G_MEM, c->ebp - 0xc) + 0x1c) >= 7) { eax = none; next = 0; } else { if (next > 0 && next < n) eax = at[next]; again = next + 1 < n; }
+    } else if (again) { again = 0; next++; c->ebx -= 4; } else next = 0;
+    c->eax = eax; c->ecx = ecx; c->edx = edx; c->esp = esp;
 }
 void creator_portraits(Ctx *c)                                       /* camera.c, once a frame, with or without a controller: the members that were made here: with the face they have, after a save was loaded as well */
 {
@@ -293,7 +321,7 @@ void creator_portraits(Ctx *c)                                       /* camera.c
     if (!wsp || ws == 27 || mk.it || !(w32_callback(c, FX("?IsInGame@@YA_NW4eWorldState@@@Z"), 1, &ws) & 0xff)) return;   /* 27: a cutscene */
     if (rt_rf32(G_MEM, rt_r32(G_MEM, rt_r32(G_MEM, 0x7a0644u) + 0x1e0) + 0x6f4) > 0.001f) return;   /* the picture fades in or out (TimeMgr's fader, 0x5f9aca): the face would be as dark */
     uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top; int n = party_members(c, m, 16); if (n > 16) n = 16;
-    others_below(c, n); if (multiplayer(c)) for (int k = 0; k < 16; k++) { memset(m + n, 0, sizeof *m * (size_t)(16 - n)); m[16 + k] = others_hero(c, k); } else memset(m + n, 0, sizeof *m * (size_t)(32 - n));
+    others_below(c, n); memset(m + n, 0, sizeof *m * (size_t)(32 - n)); if (multiplayer(c)) others_heroes(c, m + 16, 16);
     if (listed <= 0) listed = heroes_listed(c, name, 32);
     uint32_t server = rt_r32(G_MEM, 0x7a05ecu), hero = server ? ext_thiscall(c, FX("?GetScreenHero@Server@@QAEPAVGo@@XZ"), server, 0, 0) : 0;   /* the game sees to that one. Those of the others' heroes it aims right only at 800x600 */
     for (int i = 0; i < 32; i++) {

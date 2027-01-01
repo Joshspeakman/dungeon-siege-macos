@@ -126,6 +126,8 @@ void rt_hook(Ctx *c, uint32_t addr)
     }
     case 0x006960b1: case 0x00696139: case 0x006961ac: { int native_hook(Ctx *, uint32_t); native_hook(c, addr); break; }   /* native vertex lighting */
     case 0x0059000f: mood_loaded(c); break;
+    case 0x004ee94c: { void view_names(Ctx *); view_names(c); break; }
+    case 0x00517f54: case 0x00518444: case 0x005186b6: { void creator_corner(Ctx *, uint32_t); creator_corner(c, addr); break; }   /* portraits of everybody at the other machines */
     case 0x0061d06c: skrit_message(c); break;
     case 0x004acb46: case 0x005d1fcf: case 0x004036a8: case 0x005a39a6: { extern int loa_active; void loa_hook(Ctx *, uint32_t); if (loa_active) loa_hook(c, addr); break; }
     default:   /* development trace hooks (tools/lift.py DS_TRACE_HOOKS) */
@@ -172,6 +174,7 @@ int rt_override(Ctx *c, uint32_t addr)
     if (addr == 0x57470du) { void camera_even(Ctx *); camera_even(c); }   /* WorldTime::Update, right before the camera's step */
     if (addr == 0x57470du) { void pad_frame(Ctx *); pad_frame(c); }   /* WorldTime::Update, once a frame: walking with a controller */
     if (addr == 0x5d281fu) { int play_unasked(Ctx *); if (play_unasked(c)) return 1; }   /* GoMind::SDoJob: with a controller the hero does as it is told */
+    if (addr == 0x6665e2u || addr == 0x6798aau || addr == 0x5aebc1u) { int view_label(Ctx *, uint32_t); return view_label(c, addr); }   /* names and item labels in half a screen */
     if (addr == 0x5338e9u || addr == 0x694970u) { int native_override(Ctx *, uint32_t); if (native_override(c, addr)) return 1; }   /* native maths */
     if (addr == 0x5d2679u || addr == 0x5fbb3cu || addr == 0x5faf98u || addr == 0x574789u || addr == 0x5d281fu || addr == 0x5fae2eu || addr == 0x565464u || addr == 0x57470du) { int mpfeel_override(Ctx *, uint32_t); if (mpfeel_override(c, addr)) return 1; }   /* multiplayer feel */
     if (addr == 0x5faf98u) { void pad_hold(Ctx *); pad_hold(c); }
