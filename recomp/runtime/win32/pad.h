@@ -67,6 +67,7 @@ typedef struct {
         char target[64];    /* whom or what the hero is about to go for, "": nobody */
         int foe;            /* it is an enemy; */
         float life;         /* how much life it has left, 0..1 */
+        int down;           /* the character is dead, and A brings it back as a ghost (multiplayer) */
     } p[PLAYERS];
     int players;            /* bit k: player k has a character */
     int orders;             /* the orders are open */

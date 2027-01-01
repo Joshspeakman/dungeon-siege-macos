@@ -29,6 +29,7 @@ typedef struct {
     double ordered_at; uint32_t facing_at, cast_on, spell, weapon;          /* the last order, and the enemy it was for: face(); the enemy the last spell was for, and the spell; the hands before a spell was in them */
     uint32_t talks; double talked;                                   /* whom they went to last, to talk or to buy */
     uint32_t seen[16], played, clicks; int down[16]; double since[16];   /* down: pressed in the world, and still held */
+    int fell;                                                        /* it is dead, or was: when it is up again it is the selected one again */
     int armed, aiming, nrange; uint32_t range[24]; double pressed, flicked; float flick_x, flick_y;   /* A is down; it marks everybody in range; the stick's last step */
 } Player;
 static Player players[PLAYERS], *P = players;                        /* P: the one being seen to */
@@ -36,12 +37,13 @@ static Player players[PLAYERS], *P = players;                        /* P: the o
 #define IN (pad_state.p[ME])
 static int owner(uint32_t go) { for (int i = 0; go && i < PLAYERS; i++) if (players[i].go == go) return i + 1; return 0; }   /* 0: nobody plays it */
 int play_heroes(uint32_t *go) { int n = 0; for (int i = 0; i < PLAYERS; i++) if (players[i].go) go[n++] = players[i].go; return n; }
+int multiplayer(Ctx *c);                                             /* returning.c */
 static int together(void) { uint32_t g[PLAYERS]; return play_heroes(g) > 1; }
 int play_stands(int who) { return players[who].aiming; }
 int play_group(Ctx *c, int who, const uint32_t *m, int n, uint32_t *out)   /* the first player's: the selected ones, the one that is played first */
 {
-    int j = 0; if (players[who].go && is_alive(c, players[who].go)) out[j++] = players[who].go;
-    if (!who) for (int i = 0; i < n && j < 16; i++) if (!owner(m[i]) && is_selected(c, m[i]) && is_alive(c, m[i])) out[j++] = m[i];
+    int j = 0; if (players[who].go && can_walk(c, players[who].go)) out[j++] = players[who].go;
+    if (!who) for (int i = 0; i < n && j < 16; i++) if (!owner(m[i]) && is_selected(c, m[i]) && can_walk(c, m[i])) out[j++] = m[i];
     return j;
 }
 
@@ -162,10 +164,11 @@ static int foes(Ctx *c, uint32_t hero, V3 f, Near *out, int max)      /* living 
 /* people to talk to, doors, chests, levers, things on the ground, barrels: what a click would do something with */
 static int things(Ctx *c, uint32_t hero, V3 f, Near *out, int max)
 {
-    static uint32_t got[128]; int n = sphere(c, MIND(hero), "?GetOccupantsInSphere@GoMind@@QBE_NMAAUGopColl@@@Z", 6, got, 128), m = 0; V3 h = world(c, go_pos(c, hero)); uint32_t p[16]; int np = party_members(c, p, 16);
+    static uint32_t got[128]; int n = sphere(c, MIND(hero), "?GetOccupantsInSphere@GoMind@@QBE_NMAAUGopColl@@@Z", 6, got, 128), m = 0; V3 h = world(c, go_pos(c, hero)); uint32_t p[16]; int np = party_members(c, p, 16), dead = is_ghost(c, hero);
     for (int i = 0; i < n && m < max; i++) {
         uint32_t g = got[i]; int ours = g == hero; for (int j = 0; j < np; j++) ours |= p[j] == g;
         if (ours || !ASPECT(g) || !HAS(g, "?IsSelectable@Go@@QBE_NXZ") || HAS(g, "?IsInsideInventory@Go@@QBE_NXZ") || !ext_thiscall(c, FX("?GetIsVisible@GoAspect@@QBE_NXZ"), ASPECT(g), 0, 0)) continue;
+        if (dead && !HAS(g, "?IsGhostUsable@Go@@QBE_NXZ")) continue;   /* doors, and the people in town who bring a ghost back */
         int actor = rt_r32(G_MEM, g) != 0, item = !actor && rt_r32(G_MEM, g + 0x28), use = HAS(g, "?IsUsable@Go@@QBE_NXZ"), breaks = !actor && !use && !item && is_alive(c, g) && HAS(g, "?IsBreakable@Go@@QBE_NXZ");
         if (actor && !use && (!is_alive(c, g) || !HAS(g, "?HasConversation@Go@@QBE_NXZ"))) continue;
         if (!actor && !item && !use && !breaks) continue;
@@ -179,7 +182,7 @@ static void look_about(Ctx *c, uint32_t hero, double now)            /* ten time
 {
     uint32_t t = go_of(c, P->target), was = P->target, had = P->thing; int lost = P->target && (!t || !is_alive(c, t));
     if (!lost && now - P->looked < 0.1) return;
-    P->looked = now; V3 f = ahead(c, hero); Near e[24]; int n = foes(c, hero, f, e, 24), i = 0; if (lost) P->chosen = 0;
+    P->looked = now; V3 f = ahead(c, hero); Near e[24]; int n = is_ghost(c, hero) ? 0 : foes(c, hero, f, e, 24), i = 0; if (lost) P->chosen = 0;
     if (P->chosen) { for (i = 0; i < n && GOID(e[i].go) != P->target; i++) {} if (i == n) P->chosen = 0; }
     if (!P->chosen) { P->target = 0; for (i = 0; i < n && i < 6; i++) if (in_sight(c, MIND(hero), e[i].go)) { P->target = GOID(e[i].go); break; } }
     float foe = P->target ? e[i].dist : 1e9f; P->thing = 0;
@@ -593,10 +596,14 @@ static void roster(Ctx *c, int state, const uint32_t *m, int n)
         for (int k = 0; k < PLAYERS; k++) players[k].talks = 0;
     }
     was = state;
+    for (int k = 0; k < PLAYERS; k++) {                              /* with the first player's character dead the game selects one that isn't: that one stays its player's */
+        uint32_t g = players[k].go; if (!g || !member[k]) continue;
+        if (!can_walk(c, g)) players[k].fell = 1; else if (players[k].fell) { players[k].fell = 0; if (!k && state == 1 && !window.who) select_only(c, g, m, n); }
+    }
     if (!window.who || !P->go) {                                     /* the selected one, as ever */
-        uint32_t s = P->go && is_selected(c, P->go) && is_alive(c, P->go) ? P->go : 0, theirs = 0;   /* (one of several: they stay who they were) */
+        uint32_t s = P->go && is_selected(c, P->go) && can_walk(c, P->go) ? P->go : 0, theirs = 0;   /* (one of several: they stay who they were) */
         for (int i = 0; i < n && !s; i++) if (is_selected(c, m[i]) && is_alive(c, m[i])) { if (owner(m[i]) > 1) theirs = theirs ? theirs : m[i]; else s = m[i]; }
-        if (!s && theirs) {                                          /* picked the one another player has: they change places */
+        if (!s && theirs && !P->fell) {                                       /* picked the one another player has: they change places */
             Player *q = &players[owner(theirs) - 1]; uint32_t mine = P->go; P = q; takes(c, mine); P = &players[0]; s = theirs;
         }
         if (!s) s = P->go; if (!s) for (int i = 0; i < n && !s; i++) if (!owner(m[i])) s = m[i];
@@ -619,6 +626,19 @@ static void roster(Ctx *c, int state, const uint32_t *m, int n)
     P = &players[0]; pad_hero = P->go; int with = 0; for (int k = 0; k < PLAYERS; k++) if (players[k].go) with |= 1 << k;
     if (pad_hud.players != with) { pad_hud.players = with; pad_hud.seq++; }
 }
+/* Dead in multiplayer: the game's "Respawn as Ghost" (0x49fb2a) for the one who plays it. The game itself has the window for it
+ * only while nobody of the party is alive (0x4a4044). */
+static int may_respawn(Ctx *c, uint32_t hero)
+{
+    uint32_t server = rt_r32(G_MEM, 0x7a05ecu); return multiplayer(c) && server && rt_r8(G_MEM, server + 0x2a) && rt_r32(G_MEM, ASPECT(hero) + 0x60) == 3;   /* ls_dead_normal */
+}
+static void respawn(Ctx *c, uint32_t hero)
+{
+    uint32_t id = GOID(hero), ui = rt_r32(G_MEM, 0x7a060cu); if (!ui) return;
+    ext_thiscall(c, FX("?RSCreateTombstone@UIPartyManager@@QAEPAUCookie__@FuBi@@PBUGoid_@@@Z"), ui, 1, &id);
+    ext_thiscall(c, FX("?RSReviveCharacter@UIPartyManager@@QAEPAUCookie__@FuBi@@PBUGoid_@@@Z"), ui, 1, &id); LOG("player %d respawns\n", ME + 1);
+}
+static void show_down(int down) { if (pad_hud.p[ME].down != down) { pad_hud.p[ME].down = down; pad_hud.seq++; } }
 static void swap(Ctx *c, int by, const uint32_t *m, int n)
 {
     uint32_t g = next_free(c, P->go, by, m, n); if (!g) { say("Nobody else is free"); return; }
@@ -653,6 +673,8 @@ static int buttons(Ctx *c, int state, uint32_t *m, int n)
     int pointer = first && pad_state.pointer; uint32_t click = pointer ? held & (PAD_A | PAD_X) : 0; if (click & ~P->clicks) pad_ordered(ME); P->clicks = click;   /* the walk waits for what is clicked, too */
     if (pointer) put_down();
     if (!pointer && !P->aiming) look_about(c, hero, now);
+    int down = may_respawn(c, hero); show_down(down); if (down && hit[0] && !pointer) { show_down(0); respawn(c, hero); }
+    if (hit[0] && !pointer && P->thing && is_ghost(c, hero)) command(c, P->thing, now);
     if (!is_alive(c, hero)) { put_down(); if (many && (hit[8] || hit[9])) swap(c, hit[8] ? -1 : 1, m, n); return state; }
     if ((hit[4] || hit[5]) && !pointer) next_target(c, hero, hit[4] ? -1 : 1);
     if (hit[1] && (P->armed || P->aiming)) { put_down(); hit[1] = 0; P->down[0] = 0; LOG("player %d thinks better of it\n", ME + 1); }

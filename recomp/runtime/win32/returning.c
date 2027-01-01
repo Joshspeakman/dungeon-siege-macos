@@ -85,3 +85,38 @@ uint32_t saved_make(Ctx *c, int i, uint32_t party, uint32_t where)   /* the new 
     ext_thiscall(c, STRING_FREE, t, 0, 0); c->esp = esp; return go;
 }
 void saved_left(void) { used = 0; list.n = 0; }                      /* the world was left */
+
+/* ---------------------------------------------------------------- gold
+ * A party has one purse: whoever's gold changes, the others' is made the same (0x56e3c1), and who comes back to life gets what
+ * the living have (0x56e42e). In the multiplayer game a party was always one character. With several each would take all of the
+ * gold home in a file of their own, so there everybody has a purse of their own; and the dead one's is dropped although the others
+ * still have some (0x56e11a). Both are functions of GoInventory's table. */
+#define INV_MESSAGE    0x57092au
+#define INV_MESSAGE_AT 0x724444u
+#define INV_UPDATE     0x570a44u
+#define INV_UPDATE_AT  0x72444cu
+#define GOLD 0x78u
+static int human_party(Ctx *c, uint32_t go) { return go && (ext_thiscall(c, FX("?IsAnyHumanPartyMember@Go@@QBE_NXZ"), go, 0, 0) & 0xff); }
+static void purse_update(Ctx *c)                                      /* Update(float): +0x99, this gold has changed */
+{
+    uint32_t inv = c->ecx, a = ARG(0); if (rt_r8(G_MEM, inv + 0x99) && multiplayer(c)) rt_w8(G_MEM, inv + 0x99, 0);
+    ext_thiscall(c, INV_UPDATE, inv, 1, &a); c->esp += 8;
+}
+static void purse_message(Ctx *c)                                     /* HandleMessage(WorldMessage): it was killed, it was brought back */
+{
+    uint32_t inv = c->ecx, a = ARG(0), what = rt_r32(G_MEM, a), go = rt_r32(G_MEM, inv + 4), m[16], had[16]; int n = 0;
+    if ((what == 0x38 || what == 0x7b) && multiplayer(c) && human_party(c, go)) {
+        if (what == 0x7b) { c->esp += 8; return; }                    /* (it does nothing else) */
+        uint32_t party = rt_r32(G_MEM, go + 0x6c);
+        for (uint32_t p = party ? rt_r32(G_MEM, party + 0x88) : 0, e = party ? rt_r32(G_MEM, party + 0x8c) : 0; p < e && n < 16; p += 4) {
+            uint32_t g = rt_r32(G_MEM, p), i = g && g != go ? rt_r32(G_MEM, g + 0x2c) : 0; if (i) { m[n] = i; had[n++] = rt_r32(G_MEM, i + GOLD); rt_w32(G_MEM, i + GOLD, 0); }
+        }
+    }
+    ext_thiscall(c, INV_MESSAGE, inv, 1, &a); for (int i = 0; i < n; i++) rt_w32(G_MEM, m[i] + GOLD, had[i]);
+    c->esp += 8;
+}
+void purses(void)                                                     /* every frame, done once */
+{
+    if (rt_r32(G_MEM, INV_UPDATE_AT) != INV_UPDATE || rt_r32(G_MEM, INV_MESSAGE_AT) != INV_MESSAGE) return;
+    rt_w32(G_MEM, INV_UPDATE_AT, w32_thunk_register("returning!GoInventory::Update", purse_update)); rt_w32(G_MEM, INV_MESSAGE_AT, w32_thunk_register("returning!GoInventory::HandleMessage", purse_message));
+}

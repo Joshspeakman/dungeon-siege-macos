@@ -80,6 +80,8 @@ static int is_alive(Ctx *c, uint32_t go)
     uint32_t as = go_comp(go, "?GetAspect@Go@@QAEPAVGoAspect@@XZ");
     return as && ext_thiscall(c, FX("?GetLifeState@GoAspect@@QBE?AW4eLifeState@@XZ"), as, 0, 0) == en.alive;
 }
+static int is_ghost(Ctx *c, uint32_t go) { return ext_thiscall(c, FX("?IsGhost@Go@@QBE_NXZ"), go, 0, 0) & 0xff; }
+static int can_walk(Ctx *c, uint32_t go) { return is_alive(c, go) || is_ghost(c, go); }   /* a ghost goes back to its body, in multiplayer */
 static uint32_t front_job(Ctx *c, uint32_t mind) { return ext_thiscall(c, FX("?GetFrontActionJat@GoMind@@QBE?AW4eJobAbstractType@@XZ"), mind, 0, 0); }
 static int is_busy(Ctx *c, uint32_t mind) { return ext_thiscall(c, FX("?AmBusy@GoMind@@QBE_NXZ"), mind, 0, 0) & 0xff; }
 #pragma clang diagnostic pop

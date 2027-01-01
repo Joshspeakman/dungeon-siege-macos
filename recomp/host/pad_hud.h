@@ -96,12 +96,12 @@ static void hud_middle(CGContextRef g, const HudFont *f, NSString *s, int x, int
 static void hud_end(CGContextRef g, CALayer *l) { CGImageRef im = CGBitmapContextCreateImage(g); l.contents = (__bridge id)im; CGImageRelease(im); CGContextRelease(g); }
 
 // ---------------------------------------------------------------- what is shown
-static CALayer *hud_root, *hud_box, *hud_say, *hud_panel, *hud_make;
+static CALayer *hud_root, *hud_box, *hud_say, *hud_panel, *hud_make, *hud_down[PLAYERS];
 static CALayer *hud_layer(void) { CALayer *l = [CALayer layer]; l.magnificationFilter = l.minificationFilter = kCAFilterLinear; [hud_root addSublayer:l]; return l; }
 static void hud_build(NSView *v)
 {
     hud_root = [CALayer layer]; hud_root.zPosition = 100; [v.layer addSublayer:hud_root];
-    hud_box = hud_layer(); hud_say = hud_layer(); hud_panel = hud_layer(); hud_make = hud_layer();
+    hud_box = hud_layer(); hud_say = hud_layer(); hud_panel = hud_layer(); hud_make = hud_layer(); for (int k = 0; k < PLAYERS; k++) hud_down[k] = hud_layer();
 }
 static void hud_place(CALayer *l, int x, int y, int w, int h, double u, CGSize sz) { l.frame = CGRectMake(x * u, sz.height - (y + h) * u, w * u, h * u); }   // u: points of the window for one of the game's
 #define HUD_TOP 28                                       // below the line where the game writes its messages
@@ -119,6 +119,11 @@ static void hud_message(const PadHud *h, int y, double u, CGSize sz)
 {
     NSString *s = @(h->say); int w = hud_width(&hud_text, s) + 24, tall = 25; w += w & 1; CGContextRef g = hud_begin(w, tall);
     hud_frame(g, 0, 0, w, tall); hud_write(g, &hud_text, s, 12, 5); hud_end(g, hud_say); hud_place(hud_say, (int)(sz.width / u / 2) - w / 2, y, w, tall, u, sz);
+}
+static void hud_fallen(const PadHud *h, int k, int several, int cx, int y, double u, CGSize sz)   // the game's "Respawn as Ghost", for one of the players
+{
+    NSString *s = several ? [NSString stringWithFormat:@"Player %d:  A: Respawn as Ghost", k + 1] : @"A: Respawn as Ghost"; int w = hud_width(&hud_text, s) + 24, tall = 25; w += w & 1;
+    CGContextRef g = hud_begin(w, tall); hud_frame(g, 0, 0, w, tall); hud_write(g, &hud_text, s, 12, 5); hud_end(g, hud_down[k]); hud_place(hud_down[k], cx - w / 2, y, w, tall, u, sz);
 }
 static void hud_orders(const PadHud *h, double u, CGSize sz)   // ten buttons round the name of the one they are for, each where the stick points for it
 {
@@ -210,17 +215,21 @@ static void hud_update(NSView *v)
     int live = pad_state.connected && now - pad_state.seen < 0.5, name = 0, there = 0;
     for (int k = 0; k < PLAYERS; k++) there += h.players >> k & 1;
     h.p[0].target[sizeof h.p[0].target - 1] = 0; name = live && there < 2 && h.p[0].target[0] && pad_state.in_game == 1;   // one player only: with several, the rings on the ground say who is after what
-    double left = live ? h.say_until - now : 0;
-    if (!hud_root) { if (!live || (!name && left <= 0 && !h.orders && !h.make.open)) return; hud_build(v); }
+    double left = live ? h.say_until - now : 0; int downs = 0, half = pad_state.split; static int halves; for (int k = 0; k < PLAYERS; k++) if (live && h.p[k].down && !h.make.open && pad_state.in_game == 1) downs |= 1 << k;
+    if (!hud_root) { if (!live || (!name && !downs && left <= 0 && !h.orders && !h.make.open)) return; hud_build(v); }
     CGSize sz = v.bounds.size; uint32_t mw, mh; dsr_mode_size(&mw, &mh); if (!mw || !mh) return;
-    int changed = seq != h.seq || !CGSizeEqualToSize(size, sz) || wide != mw; seq = h.seq; size = sz; wide = mw;
+    int changed = seq != h.seq || !CGSizeEqualToSize(size, sz) || wide != mw || half != halves; halves = half; seq = h.seq; size = sz; wide = mw;
     double u = fmin(sz.width / mw, sz.height / mh); CGRect in = CGRectMake((sz.width - mw * u) / 2, (sz.height - mh * u) / 2, mw * u, mh * u); sz = in.size;   // where the game's picture is (main.m: as large as fits)
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    hud_root.hidden = !name && left <= 0 && !(live && (h.orders || h.make.open));
+    hud_root.hidden = !name && !downs && left <= 0 && !(live && (h.orders || h.make.open));
     if (!hud_root.hidden) {
         hud_root.frame = in; int bar = h.p[0].foe ? (int)(h.p[0].life * 256) : -1; hud_box.hidden = !name;
         if (name && (changed || bar != bars)) { bars = bar; hud_target(&h, (int)mw / 2, u, sz); }
         if (changed) hud_message(&h, there < 2 ? HUD_TOP + 45 : HUD_TOP, u, sz);
+        for (int k = 0, line = 0; k < PLAYERS; k++) {
+            hud_down[k].hidden = !(downs >> k & 1); if (hud_down[k].hidden) continue;
+            int side = !half || k > 1 ? 0 : (k == 0) == (half == 1) ? -1 : 1; if (changed) hud_fallen(&h, k, there > 1, (int)mw / 2 + side * (int)mw / 4, (int)mh * 3 / 5 + (side ? 0 : line++) * 30, u, sz);
+        }
         hud_say.opacity = left <= 0 || h.orders || h.make.open ? 0 : left < 0.4 ? left / 0.4 : 1;
         hud_panel.hidden = !(live && h.orders); if (changed && h.orders) hud_orders(&h, u, sz);
         hud_make.hidden = !(live && h.make.open); if (changed && h.make.open) (h.make.pick ? hud_picker : hud_maker)(&h, u, sz);

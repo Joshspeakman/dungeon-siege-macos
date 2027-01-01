@@ -351,7 +351,7 @@ static void settle(Ctx *c, double now)                               /* the ones
     for (int i = 0; i < nstrides; i++) {
         Stride *q = &strides[i]; if (q->fresh || !(q->hold || (q->stood && !q->steered))) continue;
         plan_here(c, q); if (!q->hold) continue;
-        uint32_t mind = is_alive(c, q->go) ? GO_MIND(q->go) : 0, job = mind ? front_job(c, mind) : 0;
+        uint32_t mind = can_walk(c, q->go) ? GO_MIND(q->go) : 0, job = mind ? front_job(c, mind) : 0;
         /* told something new meanwhile (the game turns an idle character to an enemy): once the plan is where it stands */
         int told = mind && is_busy(c, mind) && job != en.fidget;
         if (!mind || (told && (q->off < 0.15f || now - q->held > 0.6)) || now - q->held > 1 || (q->ended && now - q->held > 0.05)) q->hold = 0;
@@ -360,7 +360,7 @@ static void settle(Ctx *c, double now)                               /* the ones
 static void stop(Ctx *c, int who, const uint32_t *m, int n, double now)
 {
     for (int i = 0; i < n; i++) {
-        Walker *w = walker(m[i], 0); uint32_t mind = w && w->who == who && is_alive(c, m[i]) ? GO_MIND(m[i]) : 0; if (!mind) continue;
+        Walker *w = walker(m[i], 0); uint32_t mind = w && w->who == who && can_walk(c, m[i]) ? GO_MIND(m[i]) : 0; if (!mind) continue;
         if (is_busy(c, mind) && front_job(c, mind) != en.move) continue;   /* an attack or another order given meanwhile plays on */
         halt(c, m[i], mind, now);
         LOG("stop %08x\n", m[i]);
@@ -398,7 +398,7 @@ static void walk(Ctx *c, int who, const uint32_t *m, int n, double now)
     clicked = sticks[who].clicked; click_x = sticks[who].click_x; click_y = sticks[who].click_y;
     sticks[who].walking = 1; int walked = 0; V3 lead = {0, 0, 0};
     for (int i = 0; i < ng; i++) {
-        uint32_t go = g[i], mind; if (!is_alive(c, go) || !(mind = GO_MIND(go))) continue;
+        uint32_t go = g[i], mind; if (!can_walk(c, go) || !(mind = GO_MIND(go))) continue;
         Walker *w = walker(go, 1); if (!w) continue;
         w->who = who;
         int place = walked++;                                         /* 0 leads, the others follow in a double file */
@@ -474,7 +474,8 @@ static int menu_open(Ctx *c)                                         /* 0: none;
         {"dialogue_main_bg", "dialogue_box"}, {"exit_game_button", "in_game_menu"}, {"button_x", "journal"}, {"button_save_cancel", "loadsave_game"},
         {"button_ok", "options_audio"}, {"button_ok", "options_game"}, {"button_ok", "options_video"}, {"button_ok", "options_input"},
         {"button_ok", "options_bindings"}, {"background", "backend_dialog"}, {"button_confirm", "gold_transfer"}, {"defeat_background", "defeat_menu"},
-        {"dialog_box_eg_bg", "end_game"}, {"button_close", "lore_book"}, {"button_stat_okay", "hire_stats"}};
+        {"dialog_box_eg_bg", "end_game"}, {"button_close", "lore_book"}, {"button_stat_okay", "hire_stats"},
+        {"button_respawn", "multiplayer_respawn"}, {"button_tip_resume", "world_tip"}, {"tsource_button_cancel", "multiplayer_trade"}};
     uint32_t shell = rt_r32(G_MEM, 0x7a065cu); if (!shell) return 0;
     const char *open = 0; int beside = 0, trades = 0;
     for (size_t i = 0; i < sizeof windows / sizeof *windows; i++) {
