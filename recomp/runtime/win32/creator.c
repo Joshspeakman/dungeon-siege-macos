@@ -313,6 +313,41 @@ void creator_corner(Ctx *c, uint32_t addr)
     } else if (again) { again = 0; next++; c->ebx -= 4; } else next = 0;
     c->eax = eax; c->ecx = ecx; c->edx = edx; c->esp = esp;
 }
+/* What a place looks and sounds like (fog, music, rain, wind: its mood) comes from a trigger its heroes step into. The host runs
+ * those and tells each machine about its own heroes. Somebody who joins a running game is set down in a place at once, and when
+ * the word of it comes while they are still loading it is lost: no music, and black where the fog should be, until they come to
+ * the next such place. So for a guest's hero who has no mood after two seconds the zones are looked through here.
+ * A trigger: +0x4c its Go; +0x60 to +0x64 conditions, 8 bytes each, +4 the object (virtual +0x18: it is a zone, +0x44: this Go
+ * at this place is inside); +0x6c to +0x70 actions, 0x68 bytes each, +0x60 the object, +0x30 its texts. */
+static uint32_t mood_here(Ctx *c, uint32_t go)                       /* the text with the name of the mood; 0: none */
+{
+    const uint32_t nil = rt_r32(G_MEM, 0x7a5090u), head = rt_r32(G_MEM, rt_r32(G_MEM, 0x7a063cu) + 0x60); uint32_t at = ext_thiscall(c, 0x537075u, rt_r32(G_MEM, go + 0x40), 0, 0); if (!at || !head) return 0;
+    for (uint32_t t = rt_r32(G_MEM, head); t != head;) {
+        uint32_t trigger = rt_r32(G_MEM, t + 0x14), its = rt_r32(G_MEM, trigger + 0x4c), text = 0;
+        for (uint32_t a = rt_r32(G_MEM, trigger + 0x6c); a < rt_r32(G_MEM, trigger + 0x70) && !text; a += 0x68) {
+            uint32_t act = rt_r32(G_MEM, a + 0x60); if (act && rt_r32(G_MEM, act) == 0x7258a8u && rt_r32(G_MEM, a + 0x30) < rt_r32(G_MEM, a + 0x34)) text = rt_r32(G_MEM, a + 0x30);   /* mood_change */
+        }
+        if (text && its && (rt_r32(G_MEM, its + 0x68) & rt_r32(G_MEM, go + 0x68))) for (uint32_t k = rt_r32(G_MEM, trigger + 0x60); k < rt_r32(G_MEM, trigger + 0x64); k += 8) {
+            uint32_t zone = rt_r32(G_MEM, k + 4), arg[2] = {go, at}; if (!zone || !(ext_thiscall(c, rt_r32(G_MEM, rt_r32(G_MEM, zone) + 0x18), zone, 0, 0) & 0xff)) continue;
+            if (ext_thiscall(c, rt_r32(G_MEM, rt_r32(G_MEM, zone) + 0x44), zone, 2, arg) & 0xff) return text;
+        }
+        uint32_t r = rt_r32(G_MEM, t + 8), up;                       /* on to the next one of a std::map */
+        if (r != nil) { for (t = r; rt_r32(G_MEM, t) != nil; t = rt_r32(G_MEM, t)) {} }
+        else { for (up = rt_r32(G_MEM, t + 4); t == rt_r32(G_MEM, up + 8); up = rt_r32(G_MEM, up + 4)) t = up; if (rt_r32(G_MEM, t + 8) != up) t = up; }
+    }
+    return 0;
+}
+static void moods(Ctx *c, const uint32_t *m, int n)                  /* four times a second */
+{
+    static struct { uint32_t goid; int times; } seen[16]; uint32_t all = rt_r32(G_MEM, 0x7a05d8u);
+    if (!all || !rt_r32(G_MEM, 0x7a063cu) || !multiplayer(c) || is_host(c)) return;
+    for (int i = 0; i < n && i < 16; i++) {
+        uint32_t id = GOID(m[i]), a[2] = {id, 0}; if (seen[i].goid != id) { seen[i].goid = id; seen[i].times = 0; }
+        if (seen[i].times > 40 || ext_thiscall(c, 0x591db9u, all, 1, &id) != 0x7a3978u) continue;   /* (that one: none) */
+        if (++seen[i].times <= 8 || !(a[1] = mood_here(c, m[i]))) continue;
+        ext_thiscall(c, 0x591c37u, all, 2, a); LOG("%08x joined without the mood of the place: %s\n", m[i], rt_r32(G_MEM, a[1]) ? (char *)GP(rt_r32(G_MEM, a[1])) : "");
+    }
+}
 void creator_portraits(Ctx *c)                                       /* camera.c, once a frame, with or without a controller: the members that were made here: with the face they have, after a save was loaded as well */
 {
     static struct { uint32_t goid, tex; } done[32]; static char name[32][64]; static int listed = -1; static double looked;
@@ -322,6 +357,7 @@ void creator_portraits(Ctx *c)                                       /* camera.c
     if (rt_rf32(G_MEM, rt_r32(G_MEM, rt_r32(G_MEM, 0x7a0644u) + 0x1e0) + 0x6f4) > 0.001f) return;   /* the picture fades in or out (TimeMgr's fader, 0x5f9aca): the face would be as dark */
     uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top; int n = party_members(c, m, 16); if (n > 16) n = 16;
     others_below(c, n); memset(m + n, 0, sizeof *m * (size_t)(32 - n)); if (multiplayer(c)) others_heroes(c, m + 16, 16);
+    moods(c, m, n);
     if (listed <= 0) listed = heroes_listed(c, name, 32);
     uint32_t server = rt_r32(G_MEM, 0x7a05ecu), hero = server ? ext_thiscall(c, FX("?GetScreenHero@Server@@QAEPAVGo@@XZ"), server, 0, 0) : 0;   /* the game sees to that one. Those of the others' heroes it aims right only at 800x600 */
     for (int i = 0; i < 32; i++) {
