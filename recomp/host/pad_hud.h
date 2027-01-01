@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------- the game's pictures
 typedef struct { CGImageRef im; int w, h; } HudArt;
 typedef struct { HudArt a; int high; struct { short x, y, w; } at[256]; } HudFont;   // y from the top
-enum { F_UL, F_TOP, F_UR, F_L, F_R, F_LL, F_BOT, F_LR, F_FILL, B_LT, B_MID, B_RT, H_LT, H_MID, H_RT, LAMP_OFF, LAMP_ON, ARROW_L, ARROW_R, HOVER_L, HOVER_R, S_LT, S_MID, S_RT, SH_LT, SH_MID, SH_RT, LIFE, ARTS };
+enum { F_UL, F_TOP, F_UR, F_L, F_R, F_LL, F_BOT, F_LR, F_FILL, B_LT, B_MID, B_RT, H_LT, H_MID, H_RT, LAMP_OFF, LAMP_ON, ARROW_L, ARROW_R, HOVER_L, HOVER_R, S_LT, S_MID, S_RT, SH_LT, SH_MID, SH_RT, UP, DOWN, SLIDE, KNOB_T, KNOB_M, KNOB_B, LIFE, ROW, MELEE, RANGED, NATURE, COMBAT, ARTS };
 static HudArt hud_art[ARTS], hud_lamp[PLAYERS]; static HudFont hud_small, hud_text, hud_large; static int hud_ready;   // written before hud_ready, on another queue
 static const uint8_t hud_tint[PLAYERS][3] = {{0, 0, 0}, {60, 130, 235}, {235, 140, 30}, {175, 90, 230}};              // the lamps: as the rings under the characters (play.c); the first one's is green as it is
 
@@ -45,11 +45,12 @@ static int hud_letters(HudFont *f, const char *name, int high)   // lines of let
 static void hud_load(void)
 {
     static const char *const names[ARTS] = {"cpbox_ul", "cpbox_top", "cpbox_ur", "cpbox_l", "cpbox_r", "cpbox_ll", "cpbox_bot", "cpbox_lr", "box_alpha_154", "button5_lt_up", "button5_center_up", "button5_rt_up",
-        "button5_lt_hov", "button5_center_hov", "button5_rt_hov", "crystal_off_up", "crystal_on_up", "button_left_up", "button_right_up", "button_left_hov", "button_right_hov", "button4_lt_up", "button4_center_up", "button4_rt_up", "button4_lt_hov", "button4_center_hov", "button4_rt_hov", 0};
+        "button5_lt_hov", "button5_center_hov", "button5_rt_hov", "crystal_off_up", "crystal_on_up", "button_left_up", "button_right_up", "button_left_hov", "button_right_hov", "button4_lt_up", "button4_center_up", "button4_rt_up", "button4_lt_hov", "button4_center_hov", "button4_rt_hov", "button_up_up", "button_down_up", "slider_bg", "slider_button_up_top", "slider_button_up_mid", "slider_button_up_bottom"};
+    static const char *const others[][2] = {{"in_game/menus", "b_gui_ig_mnu_status_bars"}, {"front_end/menus/multiplayer", "b_gui_fe_m_mp_staging_player_bg"}, {"in_game/menus", "b_gui_ig_mnu_combat"}, {"in_game/menus", "b_gui_ig_mnu_ranged"}, {"in_game/menus", "b_gui_ig_mnu_nature-magic"}, {"in_game/menus", "b_gui_ig_mnu_combat-magic"}};
     double t = CACurrentMediaTime(); int ok = 1;
     for (int i = 0; i < ARTS; i++) {
         char nm[80]; snprintf(nm, sizeof nm, "b_gui_cmn_%s", names[i] ?: ""); int w, h;
-        uint8_t *p = names[i] ? hud_raw("common", nm, &w, &h) : hud_raw("in_game/menus", "b_gui_ig_mnu_status_bars", &w, &h);
+        uint8_t *p = names[i] ? hud_raw("common", nm, &w, &h) : hud_raw(others[i - LIFE][0], others[i - LIFE][1], &w, &h);
         if (i == LAMP_ON && p) for (int k = 1; k < PLAYERS; k++) {     // the green of the glass in another player's color, the metal round it as it is
             uint8_t *q = malloc(4u * (unsigned)(w * h)); memcpy(q, p, 4u * (unsigned)(w * h));
             for (int j = 0; j < w * h; j++) {
@@ -140,6 +141,39 @@ static void hud_plate(CGContextRef g, int over, NSString *s, int x, int y, int w
 {
     int b = over ? SH_LT : S_LT; hud_draw(g, b, x, y, 0, 0); hud_draw(g, b + 1, x + 16, y, w - 32, 16); hud_draw(g, b + 2, x + w - 16, y, 0, 0); hud_middle(g, &hud_small, s, x + w / 2, y + 2);
 }
+static void hud_picker(const PadHud *h, double u, CGSize sz)   // "Select Character" as in the multiplayer game: who was saved, with portrait, class and skills
+{
+    enum { L = 20, W = MAKE_W - 2 * L, T = 50, ROWS = 4, STEP = 40, TALL = 24 + ROWS * STEP + 6, BAR = L + W - 20 };
+    static int from; int n = h->make.saved, at = h->make.at, pick = h->make.pick; if (from > at) from = at; if (from < at - ROWS + 1) from = at - ROWS + 1; if (from > n - ROWS) from = n > ROWS ? n - ROWS : 0;
+    CGContextRef g = hud_begin(MAKE_W, MAKE_H); hud_frame(g, 0, 0, MAKE_W, MAKE_H); hud_frame(g, L, T, W, TALL); hud_middle(g, &hud_large, @"Select Character", MAKE_W / 2, 18);
+    int lamp = hud_width(&hud_large, @"Select Character") / 2 + 26; hud_part(g, &hud_lamp[h->make.player], 0, 0, 16, 16, MAKE_W / 2 - lamp, 20, 16, 16); hud_part(g, &hud_lamp[h->make.player], 0, 0, 16, 16, MAKE_W / 2 + lamp - 16, 20, 16, 16);
+    hud_write(g, &hud_text, @"Character", L + 12, T + 7); hud_write(g, &hud_text, @"Class", L + 240, T + 7); hud_write(g, &hud_text, @"Skills", L + 440, T + 7);
+    for (int i = 0; i < ROWS && from + i < n && from + i < SAVED; i++) {
+        static PadSaved s; memcpy(&s, (const void *)&pad_saved[from + i], sizeof s); s.name[sizeof s.name - 1] = s.kind[sizeof s.kind - 1] = 0;
+        int y = T + 25 + i * STEP, x = L + 8, w = BAR - 6 - x; CGContextSetAlpha(g, 0.3); hud_draw(g, ROW, x, y + 3, w, 32); CGContextSetAlpha(g, s.fits ? 1 : 0.4);
+        if (s.w > 0 && s.h > 0 && s.w <= FACE && s.h <= FACE) {
+            uint8_t *p = malloc(4u * (unsigned)(s.w * s.h)); for (int r = 0; r < s.h; r++) memcpy(p + 4 * s.w * r, s.px + s.w * (s.h - 1 - r), 4u * (unsigned)s.w);   /* the lowest row is first */
+            for (int k = 0; k < s.w * s.h; k++) p[4 * k + 3] = 255;
+            HudArt f = hud_image(p, s.w, s.h); CGContextSetInterpolationQuality(g, kCGInterpolationHigh); hud_part(g, &f, 0, 0, s.w * 39 / 64, s.h * 46 / 64, x + 9, y + 3, 27, 32); CGContextSetInterpolationQuality(g, kCGInterpolationNone); CGImageRelease(f.im);   // the part the game shows of it
+        }
+        NSString *name = [[NSString alloc] initWithCString:s.name encoding:NSWindowsCP1252StringEncoding] ?: @"", *kind = [[NSString alloc] initWithCString:s.kind encoding:NSWindowsCP1252StringEncoding] ?: @"";
+        hud_write(g, &hud_small, name, x + 46, y + 13); hud_write(g, &hud_small, kind, L + 240, y + 13);
+        for (int k = 0; k < SKILLS; k++) { hud_draw(g, MELEE + k, L + 440 + k * 50, y + 11, 16, 16); hud_write(g, &hud_small, [NSString stringWithFormat:@"%d", s.skill[k]], L + 460 + k * 50, y + 13); }
+        CGContextSetAlpha(g, 1);
+        if (from + i == at) {                            // the game's green border
+            int b = MAKE_H - y - STEP + 1, tall = STEP - 2; CGContextSetRGBFillColor(g, 0, 1, 0, pick == PICK_LIST ? 1 : 0.45);
+            CGContextFillRect(g, CGRectMake(x, b, w, 1)); CGContextFillRect(g, CGRectMake(x, b + tall - 1, w, 1)); CGContextFillRect(g, CGRectMake(x, b, 1, tall)); CGContextFillRect(g, CGRectMake(x + w - 1, b, 1, tall));
+        }
+    }
+    if (n > ROWS) {                                      // the bar beside a longer list
+        int y = T + 25, tall = ROWS * STEP, run = tall - 32, knob = run * ROWS / n, top = (run - knob) * from / (n - ROWS); if (knob < 16) knob = 16;
+        hud_draw(g, UP, BAR, y, 16, 16); hud_draw(g, SLIDE, BAR, y + 16, 16, run); hud_draw(g, DOWN, BAR, y + tall - 16, 16, 16);
+        hud_draw(g, KNOB_T, BAR, y + 16 + top, 16, 4); hud_draw(g, KNOB_M, BAR, y + 20 + top, 16, knob - 8); hud_draw(g, KNOB_B, BAR, y + 12 + top + knob, 16, 4);
+    }
+    int y = T + TALL + 6, x = MAKE_W / 2; hud_plate(g, pick == PICK_ACCEPT, @"Accept", x - 250, y, 140); CGContextSetAlpha(g, h->make.news ? 1 : 0.35); hud_plate(g, pick == PICK_NEW, @"Create New Character", x - 100, y, 200); CGContextSetAlpha(g, 1); hud_plate(g, pick == PICK_CANCEL, @"Cancel", x + 110, y, 140);
+    hud_middle(g, &hud_small, h->make.note[0] ? @(h->make.note) : @"D-pad: Choose     A: Accept     Y: Create new character     B: Cancel", x, MAKE_H - 17);
+    hud_end(g, hud_make); uint32_t mw, mh; dsr_mode_size(&mw, &mh); hud_place(hud_make, (int)mw / 2 - MAKE_W / 2, (int)mh / 2 - MAKE_H / 2, MAKE_W, MAKE_H, u, sz);
+}
 static void hud_maker(const PadHud *h, double u, CGSize sz)   // "Create New Character" as in the multiplayer game: the name, the character in its box (the game draws it: creator.c), what it looks like
 {
     static NSString *const words[] = {@"Character", @"Head", @"Skin", @"Hair", @"Shirt", @"Pants"};
@@ -165,14 +199,14 @@ static void hud_maker(const PadHud *h, double u, CGSize sz)   // "Create New Cha
         hud_draw(g, at ? HOVER_L : ARROW_L, R + 18, y, 0, 0); hud_draw(g, at ? HOVER_R : ARROW_R, R + RW - 34, y, 0, 0); CGContextSetAlpha(g, 1);
     }
     hud_plate(g, row == MAKE_ACCEPT, @"Accept", MAKE_W / 2 - 148, by + bh + 10, 140); hud_plate(g, row == MAKE_CANCEL, @"Cancel", MAKE_W / 2 + 8, by + bh + 10, 140);
-    hud_middle(g, &hud_small, @"D-pad: Choose     LB, RB: Turn     Y: Random look     Menu: Accept     B: Cancel", MAKE_W / 2, MAKE_H - 21);
+    hud_middle(g, &hud_small, h->make.note[0] ? @(h->make.note) : @"D-pad: Choose     LB, RB: Turn     Y: Random look     Menu: Accept     B: Cancel", MAKE_W / 2, MAKE_H - 21);
     hud_end(g, hud_make); uint32_t mw, mh; dsr_mode_size(&mw, &mh); hud_place(hud_make, (int)mw / 2 - MAKE_W / 2, (int)mh / 2 - MAKE_H / 2, MAKE_W, MAKE_H, u, sz);
 }
 static void hud_update(NSView *v)
 {
     static uint32_t seq = ~0u; static CGSize size; static uint32_t wide; static int bars; if (!v.layer || hud_ready != 1) return;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); double now = ts.tv_sec + ts.tv_nsec / 1e9;
-    PadHud h; memcpy(&h, (const void *)&pad_hud, sizeof h); h.say[sizeof h.say - 1] = h.who[sizeof h.who - 1] = 0;
+    PadHud h; memcpy(&h, (const void *)&pad_hud, sizeof h); h.say[sizeof h.say - 1] = h.who[sizeof h.who - 1] = h.make.note[sizeof h.make.note - 1] = 0;
     int live = pad_state.connected && now - pad_state.seen < 0.5, name = 0, there = 0;
     for (int k = 0; k < PLAYERS; k++) there += h.players >> k & 1;
     h.p[0].target[sizeof h.p[0].target - 1] = 0; name = live && there < 2 && h.p[0].target[0] && pad_state.in_game == 1;   // one player only: with several, the rings on the ground say who is after what
@@ -189,7 +223,7 @@ static void hud_update(NSView *v)
         if (changed) hud_message(&h, there < 2 ? HUD_TOP + 45 : HUD_TOP, u, sz);
         hud_say.opacity = left <= 0 || h.orders || h.make.open ? 0 : left < 0.4 ? left / 0.4 : 1;
         hud_panel.hidden = !(live && h.orders); if (changed && h.orders) hud_orders(&h, u, sz);
-        hud_make.hidden = !(live && h.make.open); if (changed && h.make.open) hud_maker(&h, u, sz);
+        hud_make.hidden = !(live && h.make.open); if (changed && h.make.open) (h.make.pick ? hud_picker : hud_maker)(&h, u, sz);
     }
     [CATransaction commit];
 }

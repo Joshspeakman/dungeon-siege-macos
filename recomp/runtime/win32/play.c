@@ -558,6 +558,7 @@ static uint32_t next_free(Ctx *c, uint32_t from, int by, const uint32_t *m, int 
     return 0;
 }
 int creator_open(void); int creator_start(Ctx *c, int player, uint32_t hero); int creator_frame(Ctx *c, const int *hit); uint32_t creator_make(Ctx *c, uint32_t hero); void creator_close(Ctx *c);   /* creator.c */
+void saved_left(void);                                               /* returning.c */
 static struct { int who, paused; } maker;                            /* a player is making a character of their own */
 static void refuse(int who, const char *why) { Player *was = P; P = &players[0]; pad_state.refused |= 1u << who; players[who].in = 0; say("%s", why); P = was; LOG("nobody for player %d\n", who + 1); }
 static void pause_for(Ctx *c, int *paused, int on)                   /* the world stands still while a panel is open, unless it did already or others play along */
@@ -608,7 +609,7 @@ static void roster(Ctx *c, int state, const uint32_t *m, int n)
         uint32_t g = next_free(c, players[k - 1].go, 1, m, n);
         if (!g) {                                                    /* nobody is free: they make a character of their own, if the party has room */
             if (creator_open() || state != 1) continue;
-            if (n < 8 && !(w32_callback(c, 0x575afau, 0, 0) & 0xff) && creator_start(c, k, players[0].go)) { maker.who = k; pause_for(c, &maker.paused, 1); }
+            if (n < 8 && creator_start(c, k, players[0].go)) { maker.who = k; pause_for(c, &maker.paused, 1); }
             else refuse(k, n < 8 ? "Every character is being played" : "The party is full");
             continue;
         }
@@ -716,7 +717,7 @@ int play_who(uint32_t go) { for (int k = 0; k < PLAYERS; k++) if (go && players[
 /* the world was left, or is loaded again: nobody in it is there any more */
 void play_left(Ctx *c)
 {
-    creator_close(c);
+    creator_close(c); saved_left();
     for (int k = 0; k < PLAYERS; k++) {
         Player *p = &players[k]; uint32_t seen[16]; memcpy(seen, p->seen, sizeof seen); int in = p->in; memset(p, 0, sizeof *p); memcpy(p->seen, seen, sizeof seen); p->in = in;
         if (pad_hud.p[k].target[0]) { pad_hud.p[k].target[0] = 0; pad_hud.seq++; }

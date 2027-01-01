@@ -79,7 +79,18 @@ typedef struct {
         int row, edit;      /* MAKE_*; the name is written letter by letter */
         uint32_t rows;      /* the rows where there is something to choose (bit k) */
         char name[MAKE_NAME + 2];
+        char note[64];      /* why it can't be, in place of the help */
+        int pick, saved, at, news;   /* a saved character is being picked: PICK_*, how many there are, which one; new ones are allowed */
     } make;
 } PadHud;
 extern volatile PadHud pad_hud;
+/* The saved characters of a multiplayer game (returning.c), for the same window: "Select Character" */
+enum { PICK_NO, PICK_LIST, PICK_ACCEPT, PICK_NEW, PICK_CANCEL };   /* where one is in it */
+enum { SAVED = 32, SKILLS = 4, FACE = 64 };
+typedef struct {
+    char name[40], kind[40]; int skill[SKILLS];   /* melee, ranged, nature and combat magic */
+    int fits;               /* the world has no higher level for its characters */
+    int w, h; uint32_t px[FACE * FACE];   /* the portrait, BGRA */
+} PadSaved;
+extern volatile PadSaved pad_saved[SAVED];
 #endif
