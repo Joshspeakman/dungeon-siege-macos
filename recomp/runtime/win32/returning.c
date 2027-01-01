@@ -51,7 +51,16 @@ int saved_read(Ctx *c)                                               /* the list
     ext_thiscall(c, 0x482f88u, v, 0, 0); ext_thiscall(c, 0x41f66fu, v, 0, 0);   /* the records, and the array */
     c->esp = esp; return list.n;
 }
-/* the character of the list, as a template for all machines; out: its name, a gpstring */
+/* the text of a character (a gpstring) goes to all machines, and is a template there; out: its name, a gpstring */
+static int give(Ctx *c, uint32_t text, uint32_t player, uint32_t number, uint32_t out)
+{
+    uint32_t esp = c->esp, own = scratch(c, 16), all[3] = {player + 0x6c, 0, rt_r32(G_MEM, 0x721418u)}, b[2] = {text, number}; memset(GP(own), 0, 16);
+    ext_thiscall(c, 0x4129b3u, own, 3, all);                          /* the player's own character: what whoever comes later is sent */
+    ext_thiscall(c, FX("?RSImportCharacter@Player@@QAEXABV?$gpbstring@DU?$char_traits@D@std@@V?$allocator@D@2@@@H@Z"), player, 2, b);
+    all[0] = own; ext_thiscall(c, 0x4129b3u, player + 0x6c, 3, all); ext_thiscall(c, STRING_FREE, own, 0, 0);
+    uint32_t d[3] = {out, rt_r32(G_MEM, player + 0xc), number}; w32_callback(c, 0x53e863u, 3, d); c->esp = esp; return rt_r32(G_MEM, out) != 0;
+}
+/* the character of the list, given to all machines */
 static int import(Ctx *c, int i, uint32_t player, uint32_t number, uint32_t out)
 {
     uint32_t esp = c->esp, r = scratch(c, 0x100), type = 4, name = scratch(c, 256), text = scratch(c, 16), ok = 0; memset(GP(r), 0, 0x100); memset(GP(text), 0, 16); memcpy(GP(name), list.file[i], 256);
@@ -61,27 +70,41 @@ static int import(Ctx *c, int i, uint32_t player, uint32_t number, uint32_t out)
         if (rt_r32(G_MEM, h)) {
             uint32_t w = scratch(c, 32); ext_thiscall(c, 0x41d253u, w, 1, &text);
             if (ext_thiscall(c, 0x442fe0u, rt_r32(G_MEM, h), 1, &w) & 0xff) {
-                uint32_t own = scratch(c, 16), all[3] = {player + 0x6c, 0, rt_r32(G_MEM, 0x721418u)}, b[2] = {text, number}; memset(GP(own), 0, 16);
-                ext_thiscall(c, 0x4129b3u, own, 3, all);              /* the player's own character: what whoever comes later is sent */
-                ext_thiscall(c, FX("?RSImportCharacter@Player@@QAEXABV?$gpbstring@DU?$char_traits@D@std@@V?$allocator@D@2@@@H@Z"), player, 2, b);
-                all[0] = own; ext_thiscall(c, 0x4129b3u, player + 0x6c, 3, all); ext_thiscall(c, STRING_FREE, own, 0, 0);
-                uint32_t d[3] = {out, rt_r32(G_MEM, player + 0xc), number}; w32_callback(c, 0x53e863u, 3, d); ok = rt_r32(G_MEM, out) != 0;
+                ok = (uint32_t)give(c, text, player, number, out);
             }
         }
     }
     ext_thiscall(c, STRING_FREE, text, 0, 0); ext_thiscall(c, 0x4b0975u, r, 0, 0); c->esp = esp; return (int)ok;
 }
-uint32_t saved_make(Ctx *c, int i, uint32_t party, uint32_t where)   /* the new member of the party, or 0 */
+int is_host(Ctx *c) { return w32_callback(c, 0x451838u, 0, 0) & 0xff; }   /* this machine keeps the world: alone, or as the host */
+static uint32_t next_number(Ctx *c)                                  /* under which a character goes to the others; a guest who comes back may have the player number of before */
 {
-    uint32_t esp = c->esp, player = PLAYER(), t = scratch(c, 16), req = scratch(c, 64), yes = 1, go = 0; memset(GP(t), 0, 16); if (!player || i < 0 || i >= list.n) { c->esp = esp; return 0; }
-    if (import(c, i, player, ++used, t)) {
-        ext_thiscall(c, 0x48e558u, req, 0, 0); rt_w32(G_MEM, req, rt_r32(G_MEM, party + 0x4c));
-        ext_thiscall(c, FX("?SetStartingPos@GoCloneReq@@QAEXABUSiegePos@@@Z"), req, 1, &where); ext_thiscall(c, FX("?SetSnapToTerrain@GoCloneReq@@QAEX_N@Z"), req, 1, &yes);
-        uint32_t a[2] = {req, rt_r32(G_MEM, t)}, id = ext_thiscall(c, FX("?SCloneGo@GoDb@@QAEPBUGoid_@@ABUGoCloneReq@@PBD@Z"), rt_r32(G_MEM, 0x7a05c8u), 2, a); go = w32_callback(c, 0x51ef39u, 1, &id);
-        uint32_t pc = go_comp(party, "?GetParty@Go@@QAEPAVGoParty@@XZ"); int in = 0; uint32_t m[16]; int n = party_members(c, m, 16); for (int k = 0; k < n && k < 16; k++) in |= m[k] == go;
-        if (go && pc && !in) ext_thiscall(c, FX("?RSAddMemberNow@GoParty@@QAEXPAVGo@@@Z"), pc, 1, &go);
-        LOG("%s is back, from %s: %08x%s\n", pad_saved[i].name, GS(rt_r32(G_MEM, t)), go, in ? ", in the party already" : "");
-    }
+    if (!used && !is_host(c)) used = (uint32_t)(time(0) % 100000) * 16;
+    return ++used;
+}
+/* one of the characters that were given, into the party. A guest's Mac can only ask the host to make it: COMING then, and it is in
+ * the party a moment later */
+static uint32_t enter(Ctx *c, uint32_t t, uint32_t party, uint32_t where)
+{
+    uint32_t esp = c->esp, req = scratch(c, 64), yes = 1, go = 0, db = rt_r32(G_MEM, 0x7a05c8u); ext_thiscall(c, 0x48e558u, req, 0, 0); rt_w32(G_MEM, req, rt_r32(G_MEM, party + 0x4c));
+    ext_thiscall(c, FX("?SetStartingPos@GoCloneReq@@QAEXABUSiegePos@@@Z"), req, 1, &where); ext_thiscall(c, FX("?SetSnapToTerrain@GoCloneReq@@QAEX_N@Z"), req, 1, &yes);
+    uint32_t a[2] = {req, rt_r32(G_MEM, t)};
+    if (!is_host(c)) { ext_thiscall(c, FX("?RSCloneGo@GoDb@@QAEPAUCookie__@FuBi@@ABUGoCloneReq@@PBD@Z"), db, 2, a); LOG("asked the host for %s\n", GS(a[1])); c->esp = esp; return COMING; }
+    uint32_t id = ext_thiscall(c, FX("?SCloneGo@GoDb@@QAEPBUGoid_@@ABUGoCloneReq@@PBD@Z"), db, 2, a); go = w32_callback(c, 0x51ef39u, 1, &id);
+    uint32_t pc = go_comp(party, "?GetParty@Go@@QAEPAVGoParty@@XZ"), m[16]; int in = 0, n = party_members(c, m, 16); for (int k = 0; k < n && k < 16; k++) in |= m[k] == go;
+    if (go && pc && !in) ext_thiscall(c, FX("?RSAddMemberNow@GoParty@@QAEXPAVGo@@@Z"), pc, 1, &go);
+    LOG("%s is %08x%s\n", GS(a[1]), go, in ? ", in the party already" : ""); c->esp = esp; return go;
+}
+uint32_t saved_make(Ctx *c, int i, uint32_t party, uint32_t where)   /* the new member of the party, COMING, or 0 */
+{
+    uint32_t esp = c->esp, player = PLAYER(), t = scratch(c, 16), go = 0; memset(GP(t), 0, 16);
+    if (player && i >= 0 && i < list.n && import(c, i, player, next_number(c), t)) go = enter(c, t, party, where);
+    ext_thiscall(c, STRING_FREE, t, 0, 0); c->esp = esp; return go;
+}
+uint32_t saved_from(Ctx *c, const char *text, uint32_t party, uint32_t where)   /* the same, from the text of one that was never saved */
+{
+    uint32_t esp = c->esp, player = PLAYER(), t = scratch(c, 16), str = gpstr(c, text), go = 0; memset(GP(t), 0, 16);
+    if (player && give(c, str, player, next_number(c), t)) go = enter(c, t, party, where);
     ext_thiscall(c, STRING_FREE, t, 0, 0); c->esp = esp; return go;
 }
 void saved_left(void) { used = 0; list.n = 0; }                      /* the world was left */

@@ -84,5 +84,6 @@ static int is_ghost(Ctx *c, uint32_t go) { return ext_thiscall(c, FX("?IsGhost@G
 static int can_walk(Ctx *c, uint32_t go) { return is_alive(c, go) || is_ghost(c, go); }   /* a ghost goes back to its body, in multiplayer */
 static uint32_t front_job(Ctx *c, uint32_t mind) { return ext_thiscall(c, FX("?GetFrontActionJat@GoMind@@QBE?AW4eJobAbstractType@@XZ"), mind, 0, 0); }
 static int is_busy(Ctx *c, uint32_t mind) { return ext_thiscall(c, FX("?AmBusy@GoMind@@QBE_NXZ"), mind, 0, 0) & 0xff; }
+#define COMING 1u                                                    /* instead of a Go: the host was asked to make it (returning.c) */
 #pragma clang diagnostic pop
 #endif

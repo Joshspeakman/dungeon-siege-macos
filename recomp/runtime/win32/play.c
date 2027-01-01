@@ -570,11 +570,27 @@ static void pause_for(Ctx *c, int *paused, int on)                   /* the worl
     if (on && !rt_r8(G_MEM, app + 0x7c) && !(w32_callback(c, 0x575afau, 0, 0) & 0xff)) { ext_thiscall(c, FX("?UserPause@AppModule@@QAEX_N@Z"), app, 1, &yes); *paused = 1; }
     if (!on && *paused) { ext_thiscall(c, FX("?UserPause@AppModule@@QAEX_N@Z"), app, 1, &no); *paused = 0; }
 }
+static struct { int who; double until; char name[40]; } coming;       /* on a guest's Mac: the host makes this player's character */
+const char *creator_name(void);
+static int is_coming(Ctx *c, uint32_t go) { char nm[48]; return coming.who && !owner(go) && name_of(c, go, nm, sizeof nm) && !strcasecmp(nm, coming.name); }
+static void arrives(Ctx *c, const uint32_t *m, int n)
+{
+    int who = coming.who; if (!who) return;
+    if (!pad_state.p[who].joined || pad_state.refused >> who & 1 || players[who].go) { coming.who = 0; return; }
+    for (int i = 0; i < n; i++) if (is_coming(c, m[i])) {
+        P = &players[who]; P->in = 1; takes(c, m[i]); P->played = 0; LOG("%s has arrived: %08x, for player %d\n", coming.name, m[i], who + 1); coming.who = 0;
+        if (is_selected(c, m[i])) { uint32_t off = 0; ext_thiscall(c, FX("?Select@Go@@QAE_N_N@Z"), m[i], 1, &off); }
+        P = &players[0]; return;
+    }
+    if (now_s() > coming.until) { coming.who = 0; refuse(who, "The host did not let the new character in"); }
+}
 static void make(Ctx *c, int state, const int *hit)                  /* once a frame while the creator is open */
 {
     int who = maker.who, done = !pad_state.p[who].joined || (state != 1 && state != 3) ? -1 : creator_frame(c, hit); if (!done) return;
     pause_for(c, &maker.paused, 0);
-    if (done > 0 && !creator_make(c, players[0].go)) { done = -1; LOG("creator: it could not be made\n"); }
+    uint32_t go = done > 0 ? creator_make(c, players[0].go) : 0;
+    if (done > 0 && !go) { done = -1; LOG("creator: it could not be made\n"); }
+    if (go == COMING) { coming.who = who; coming.until = now_s() + 12; snprintf(coming.name, sizeof coming.name, "%s", creator_name()); }
     creator_close(c); if (done < 0 && pad_state.p[who].joined) refuse(who, "No new character");
 }
 static struct { int who; double at; } window;                        /* another player's inventory is open: the game shows it for the selected character */
@@ -609,10 +625,11 @@ static void roster(Ctx *c, int state, const uint32_t *m, int n)
         if (!s) s = P->go; if (!s) for (int i = 0; i < n && !s; i++) if (!owner(m[i])) s = m[i];
         if (!s && n) s = m[0]; if (s != P->go) takes(c, s);
     }
+    arrives(c, m, n);
     for (int k = 1; k < PLAYERS; k++) {
         P = &players[k]; int in = pad_state.p[k].joined && !(pad_state.refused >> k & 1);
         if (!in) { if (P->in) { P->in = 0; takes(c, 0); say("has left"); LOG("player %d left\n", k + 1); } continue; }
-        if (P->go) continue;
+        if (P->go || coming.who) continue;
         uint32_t g = next_free(c, players[k - 1].go, 1, m, n);
         if (!g) {                                                    /* nobody is free: they make a character of their own, if the party has room */
             if (creator_open() || state != 1) continue;
@@ -744,5 +761,5 @@ void play_left(Ctx *c)
         Player *p = &players[k]; uint32_t seen[16]; memcpy(seen, p->seen, sizeof seen); int in = p->in; memset(p, 0, sizeof *p); memcpy(p->seen, seen, sizeof seen); p->in = in;
         if (pad_hud.p[k].target[0]) { pad_hud.p[k].target[0] = 0; pad_hud.seq++; }
     }
-    maker.paused = 0; window.who = 0; memset(guards, 0, sizeof guards); if (wheel.open) { wheel.open = wheel.paused = 0; pad_hud.orders = 0; pad_hud.seq++; }
+    maker.paused = 0; window.who = 0; coming.who = 0; memset(guards, 0, sizeof guards); if (wheel.open) { wheel.open = wheel.paused = 0; pad_hud.orders = 0; pad_hud.seq++; }
 }
