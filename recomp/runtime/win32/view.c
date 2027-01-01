@@ -460,7 +460,7 @@ int view_label(Ctx *c, uint32_t addr)
     V3 p = of(c, &at), r = {-4096, -4096, 0}; float best = 1e9f;
     for (int i = 0; i < 2; i++) {
         int k = halves_who(i); Cam *v = &cams[k]; if (!v->on || !v->drawn[0].node || v->drawn[0].node == NO_NODE() || !(v->tx > 0) || !(v->ty > 0)) continue;
-        V3 eye = of(c, &v->drawn[0]), f = unit(sub(of(c, &v->drawn[1]), eye)), right = unit((V3){f.z, 0, -f.x}), up = {f.y * right.z - f.z * right.y, f.z * right.x - f.x * right.z, f.x * right.y - f.y * right.x}, d = sub(p, eye);
+        V3 eye = of(c, &v->drawn[0]), f = unit(sub(of(c, &v->drawn[1]), eye)), right = unit((V3){-f.z, 0, f.x}), up = {right.y * f.z - right.z * f.y, right.z * f.x - right.x * f.z, right.x * f.y - right.y * f.x}, d = sub(p, eye);
         float z = dot(d, f); if (z < 0.1f) continue;
         float x = dot(d, right) / (z * v->tx) - two.off[i], y = dot(d, up) / (z * v->ty); if (fabsf(x) > 1 || fabsf(y) > 1) continue;
         V3 to = sub(p, world(c, go_pos(c, mates[i]))); float far = dot(to, to); if (far >= best) continue;
