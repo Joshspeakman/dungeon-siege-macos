@@ -996,7 +996,9 @@ static void sv_SendTo(Ctx *c)
         if (!(fl & DPNSEND_NOCOMPLETE)) ev_simple(s, M_SEND_COMPLETE, 20, h, uctx, 0, 0, 0);
         RET(DPNSUCCESS_PENDING, 8);
     }
-    if (id == s->server_dpnid) RET(do_send(s, 0, bufs, count, uctx, ph, fl, s->server_dpnid, s->server_ctx, 1, 8, c), 8);
+    /* to the host itself: NOLOOPBACK means it doesn't get it. The game sends "here is a new player" to every machine, its
+     * own included, with that flag; coming back it built the player again, without its "joins a running game" mark */
+    if (id == s->server_dpnid) RET(do_send(s, 0, bufs, count, uctx, ph, fl, s->server_dpnid, s->server_ctx, !(fl & DPNSEND_NOLOOPBACK), 8, c), 8);
     pthread_mutex_lock(&s->m); Player *p = player_by_id(s, id); dp8_conn *to = p && p->created ? p->conn : 0; pthread_mutex_unlock(&s->m);
     if (!to) RET(DPNERR_INVALIDPLAYER, 8);
     RET(do_send(s, to, bufs, count, uctx, ph, fl, 0, 0, 0, 8, c), 8);
