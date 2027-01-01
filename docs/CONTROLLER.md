@@ -165,15 +165,14 @@ else's game. The players at other computers see all of their characters, with na
   games, by any player.
 - The host's rules count for everybody at the Mac: new characters only, and the level a world asks for.
 - Everybody has gold of their own, and shops take it from the one who buys.
-- The portraits in the corner are those of everybody in the game, also of a second, third or fourth player at another
-  computer. There are seven places for the others.
 - Somebody who dies drops what the host's setting says. A brings them back as a ghost, and the gravestone or a few minutes
   make them whole, as in the original.
-- In the corner the heroes of the players at other computers are below one's own characters.
+- In the corner the heroes of the players at other computers are below one's own characters: everybody's, also a second,
+  third or fourth player's at the same computer. There are seven places for them.
 - The game's summary at the end lists the first character of each computer.
 
 On a guest's Mac the host's game makes the new character, so it can take a moment to appear. This has been tested between
-two copies of the Mac app. Windows hosts and guests haven't been tried with more than one player at the Mac.
+two copies of the Mac app, and between a Mac and a Windows PC with two players at each, with either of them as the host.
 
 ## The views
 
