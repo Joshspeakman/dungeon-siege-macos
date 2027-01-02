@@ -17,14 +17,14 @@
 //   L3           map                                      the same
 //   R3           next view; held: the whole party, and back to the one hero; held, with the left stick: the camera's distance
 //   Menu         pause; held: the game's menu             the same                         Escape
-//   View         inventory                                inventory
+//   View         inventory; twice: the rings under the players   inventory
 //
 // View and Menu act when they are let go, and not at all when they were down together: held 1.5 s, that quits (main.m
 // quick_exit_watch). The game's commands are sent as the keys the player has bound to them (Keys/current.gas, else the
 // defaults of config/input_bindings.gas); a command bound to nothing, or only with Ctrl, Alt or Shift, does nothing.
 //
 // More players: another controller joins in the world with A or Menu and gets a character of the party that nobody plays.
-// Its Menu, held, leaves again, and so does switching it off. In the world it has the buttons above for its own character;
+// Its Menu, held for 1.5 s, drops out again, with a bar on the screen that fills meanwhile (pad_hud.h), and so does switching it off. In the world it has the buttons above for its own character;
 // two have half the screen and a camera each when they part or pick different views, three and four share one picture (view.c), and in windows and menus all the controllers move the one pointer.
 //
 // Rumble: runtime/win32/rumble.c says what is felt, rumble.h plays it.
@@ -169,8 +169,13 @@ static void pad_count(void)
     int n = 1; for (int k = 0; k < PLAYERS; k++) { if (k) n += pad_state.p[k].joined != 0; if (slots[k].gc) slots[k].gc.playerIndex = (GCControllerPlayerIndex)k; }
     pad_state.p[0].joined = 1; pad_state.players = n;
 }
+// View in the world: the bags, but only once it is clear that it isn't pressed twice, which hides the rings under the players or shows them
+static double view_at[PLAYERS]; static int view_second[PLAYERS];
+static int pad_twice(int k) { if (!view_at[k]) return 0; view_at[k] = 0; pad_state.marks_by = k; pad_state.marks++; return 1; }
+static int pad_once(int k, int state) { if (!view_at[k] || (state == 1 && CACurrentMediaTime() - view_at[k] < 0.28)) return 0; view_at[k] = 0; return state == 1; }
 static void pad_leave(int k)
 {
+    pad_state.p[k].leaving = 0; view_at[k] = 0;
     slots[k] = (PadSource){0}; pad_state.p[k].joined = 0; pad_state.p[k].x = pad_state.p[k].y = 0; pad_state.p[k].held = 0; slot_prev[k] = slot_mask[k] = 0; slot_menu[k] = 0; pad_count();
     fprintf(stderr, "host: player %d leaves\n", k + 1);
 }
@@ -236,9 +241,15 @@ static void pad_other(int k, int state, int turned, PadIn *all)
     uint32_t hit = in.raw & ~slot_prev[k], up = slot_prev[k] & ~in.raw; slot_prev[k] = in.raw; if (turned) slot_mask[k] |= in.raw;
     slot_mask[k] &= in.raw; float len = sqrtf(in.lx * in.lx + in.ly * in.ly), rlen = sqrtf(in.rx * in.rx + in.ry * in.ry);
     p->turn = p->look = p->zoom = 0; if (hit & PAD_A) pad_state.by = k;
+    if (state != 1 && state != 3) slot_menu[k] = 0; else if (hit & PAD_MENU) slot_menu[k] = now;   // Menu: a pause when it is let go; held, they drop out
+    if (in.raw & PAD_VIEW) { if (in.raw & PAD_MENU) { slot_menu[k] = view_at[k] = 0; view_second[k] = 1; } }
+    float leaving = slot_menu[k] && (in.raw & PAD_MENU) ? (float)((now - slot_menu[k] - 0.3) / 1.2) : 0; p->leaving = leaving > 0 ? leaving : 0;
+    if (leaving >= 1) { pad_leave(k); pad_sort(); return; }
+    if ((up & PAD_MENU) && slot_menu[k]) { if (now - slot_menu[k] < 0.3) pad_tap(pad_binding("game_pause", 0x20)); slot_menu[k] = 0; }
+    if (pad_once(k, state)) p->press[11]++;
     if (state != 1) {
-        p->x = p->y = 0; pad_pull(k, 0, 0, NULL, NULL); p->held = 0; slot_menu[k] = 0; if (pad_hud.keys.open && pad_hud.keys.player != k) return;
-        all->raw |= in.raw & ~slot_mask[k];
+        p->x = p->y = 0; pad_pull(k, 0, 0, NULL, NULL); p->held = 0; if (pad_hud.keys.open && pad_hud.keys.player != k) return;
+        all->raw |= in.raw & ~slot_mask[k] & ~(state == 3 ? PAD_MENU : 0u);
         if (len > sqrtf(all->lx * all->lx + all->ly * all->ly)) { all->lx = in.lx; all->ly = in.ly; }
         if (rlen > sqrtf(all->rx * all->rx + all->ry * all->ry)) { all->rx = in.rx; all->ry = in.ry; }
         return;
@@ -248,11 +259,10 @@ static void pad_other(int k, int state, int turned, PadIn *all)
     if (pad_state.split) {                                               // their own half of the screen, and their own camera
         float up = pad_curve(in.ry); p->turn = pad_curve(in.rx); p->look = p->view ? up : 0; p->zoom = p->view || fabsf(in.ry) < 1.3f * fabsf(in.rx) ? 0 : up; if (p->pulling && !p->view) p->zoom = p->pull;
     } else if (rlen > 0.22f && sqrtf(all->rx * all->rx + all->ry * all->ry) < 0.22f && !(all->raw & PAD_LB)) { all->rx = in.rx; all->ry = in.ry; }
-    if (hit & PAD_MENU) slot_menu[k] = now;
-    if (slot_menu[k] && (in.raw & PAD_MENU) && !(in.raw & PAD_VIEW) && now - slot_menu[k] > 0.8) { pad_leave(k); pad_sort(); return; }
-    if ((up & PAD_MENU) && slot_menu[k]) { slot_menu[k] = 0; pad_tap(pad_binding("game_pause", 0x20)); }
+    if (hit & PAD_VIEW) view_second[k] = (in.raw & PAD_MENU) || pad_twice(k);
+    if ((up & PAD_VIEW) && !view_second[k]) view_at[k] = now;
     if (hit & PAD_LS) pad_tap(pad_binding("toggle_mini_map", 0x09));
-    for (int b = 0; b < 16; b++) if ((hit >> b & 1) && !((1u << b) & (PAD_MENU | PAD_LS))) p->press[b]++;
+    for (int b = 0; b < 16; b++) if ((hit >> b & 1) && !((1u << b) & (PAD_MENU | PAD_VIEW | PAD_LS))) p->press[b]++;
 }
 #include "rumble.h"
 static void pad_tick(int here, double dt)
@@ -285,13 +295,15 @@ static void pad_tick(int here, double dt)
     if (lb == 1 && state == 1 && (raw & PAD_LB) && (rlen > 0.22f || now - since[4] > 0.25)) { lb = 2; pad_middle(); }
     if (lb == 1 && state != 1) lb = 2;
     pad_state.pointer = lb == 2 && state == 1 && (raw & PAD_LB);
+    if (pad_once(0, state)) { pad_press(11, PAD_VIEW, state); tapped[11] = now; }
     for (int b = 0; b < 16; b++) {
         uint32_t bit = 1u << b; int was = (prev & bit) != 0, is = (raw & bit) != 0;
         if (bit == PAD_LB && lb) { if (!is) { if (lb == 1) pad_press(b, bit, state); lb = 0; } continue; }
-        if (is && !was) since[b] = now;
+        if (is && !was) since[b] = bit == PAD_VIEW && state == 1 && pad_twice(0) ? 0 : now;
         if (bit & both) {                                               // on letting go, held down for a moment
             int menu = bit == PAD_MENU && state && !keys && since[b] && is && !together && now - since[b] > 0.5;   // held: the game's own menu
             if (menu) { pad_down[b].what = DO_KEY; pad_down[b].vk = 0x1b; pad_key(0x1b, 1); tapped[b] = now; since[b] = 0; }
+            else if (was && !is && !together && since[b] && bit == PAD_VIEW && state == 1) view_at[0] = now;
             else if (was && !is && !together && since[b]) { pad_press(b, bit, state); tapped[b] = now; }
             else if (pad_down[b].what && now - tapped[b] > 0.06) pad_release(b);
         } else if (is && !was) pad_press(b, bit, state);

@@ -99,7 +99,7 @@ static void show(void)
     if (secret) memset(t, '*', (size_t)n); t[n] = 0;
     int caret = k.box ? (int)W(k.box + CARET) : n, caps = capitals(); if (caret > n || caret < 0) caret = n;
     uint8_t off[KEY_ROWS * KEY_COLS]; for (int i = 0; i < KEY_ROWS * KEY_COLS; i++) off[i] = !usable(i / KEY_COLS, i % KEY_COLS);
-    volatile PadKeys *h = &pad_hud.keys; int l = 0, tp = 0, b = 0; if (k.box) { l = (int)(W(k.box + 0x60) + W(k.box + 0x68)) / 2; tp = (int)W(k.box + 0x64); b = (int)W(k.box + 0x6c); }
+    volatile PadKeys *h = &pad_hud.keys; int l = 0, tp = 0, b = 0; if (k.box) { l = (int)(W(k.box + 0x60) + W(k.box + 0x68)) / 2; tp = (int)W(k.box + 0x64); b = (int)W(k.box + 0x6c); if (strstr(k.name, "chat")) l += 4096; }   /* beside what the others write: as far to the right as the screen goes */
     if (h->open && !strcmp((const char *)h->text, t) && h->row == k.row && h->col == k.col && h->page == k.page && h->caps == caps && h->caret == caret && h->given == k.given && !memcmp((const void *)h->off, off, sizeof off) && h->top == tp) return;
     snprintf((char *)h->text, sizeof h->text, "%s", t); memcpy((void *)h->off, off, sizeof off); h->row = k.row; h->col = k.col; h->page = k.page; h->caps = caps; h->caret = caret; h->given = k.given; h->next = next_page(); h->idle = idle();
     h->player = k.player; h->middle = l; h->top = tp; h->bottom = b; h->open = 1; pad_hud.seq++;
@@ -149,6 +149,7 @@ void keys_frame(Ctx *c)
         if (!menus_has(k.box)) { keys_close(); return; }
         if (B(k.box + ACTIVE)) k.away = 0; else if (!k.away) k.away = now; else if (now - k.away > 0.5) { keys_close(); return; }
     }
+    if (k.given) { char t[128]; text(t, sizeof t); if (strcmp(t, k.first)) k.given = 0; }   /* a real keyboard wrote something else */
     int hit[16]; for (int b = 0; b < 16; b++) { hit[b] = k.seen[b] != pad_state.keyed[b]; k.seen[b] = pad_state.keyed[b]; }
     uint32_t held = pad_state.p[0].held; float x = pad_state.point_x, y = pad_state.point_y; int moved = 0;
     int dir = held & PAD_UP ? 1 : held & PAD_DOWN ? 2 : held & PAD_LEFT ? 3 : held & PAD_RIGHT ? 4 : fabsf(x) > fabsf(y) ? (x > 0.55f ? 4 : x < -0.55f ? 3 : 0) : (y > 0.55f ? 1 : y < -0.55f ? 2 : 0);

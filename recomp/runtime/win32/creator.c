@@ -24,7 +24,7 @@ int heroes_listed(Ctx *c, char (*name)[64], int max);                /* heroes.c
 int pad_walkable(Ctx *c, uint32_t sp, float radius);                 /* pad.c */
 int multiplayer(Ctx *c); int saved_read(Ctx *c); int saved_new_allowed(Ctx *c); int saved_name_taken(Ctx *c, const char *name); int is_host(Ctx *c); uint32_t saved_from(Ctx *c, const char *text, uint32_t party, uint32_t where); uint32_t saved_make(Ctx *c, int i, uint32_t party, uint32_t where);   /* returning.c */
 
-static struct { uint32_t it; int row, own, name_at; char name[MAKE_NAME + 1]; double last; float turn; uint32_t typed; int pick, saved, at, news; uint32_t looked; } mk;
+static struct { uint32_t it; int row, left, looks, from, own, name_at; char name[MAKE_NAME + 1]; double last; float turn; uint32_t typed; int pick, saved, at, news; uint32_t looked; } mk;
 static int drawing;
 
 static const char *template_of(Ctx *c, uint32_t go) { uint32_t t = go ? ext_thiscall(c, FX("?GetTemplateName@Go@@QBEPBDXZ"), go, 0, 0) : 0; return t ? GS(t) : ""; }
@@ -75,7 +75,7 @@ static void suggest(Ctx *c, int by)
 static void show(Ctx *c)                                             /* to the host */
 {
     uint32_t on = 1u << MAKE_NAMED | 1u << MAKE_ACCEPT | 1u << MAKE_CANCEL; for (int r = 0; r <= MAKE_PANTS; r++) if (choices(c, r) > 1) on |= 1u << r;
-    pad_hud.make.rows = on; pad_hud.make.row = mk.row; snprintf((char *)pad_hud.make.name, sizeof pad_hud.make.name, "%s", mk.name);
+    pad_hud.make.rows = on; pad_hud.make.row = mk.row; pad_hud.make.left = mk.left; snprintf((char *)pad_hud.make.name, sizeof pad_hud.make.name, "%s", mk.name);
     pad_hud.make.pick = mk.pick; pad_hud.make.saved = mk.saved; pad_hud.make.at = mk.at; pad_hud.make.news = mk.news; pad_hud.make.note[0] = 0; pad_hud.seq++;
 }
 static void note(const char *why) { snprintf((char *)pad_hud.make.note, sizeof pad_hud.make.note, "%s", why); pad_hud.seq++; }
@@ -137,11 +137,27 @@ static int pick_frame(Ctx *c, int up, int down, int left, int right, int ok, int
     if (mk.pick != was || mk.at != at) { click(c); show(c); }
     return 0;
 }
+/* The D-pad goes from one part of the window to the next as they lie: the name on the left, the looks on the right with an
+ * arrow on either side of each, and the two buttons below. */
+static int look_row(int row, int by) { for (row += by; row >= 0 && row <= MAKE_PANTS; row += by) if (pad_hud.make.rows >> row & 1) return row; return -1; }
+static void move(int dx, int dy)
+{
+    int r = mk.row;
+    if (r <= MAKE_PANTS) {
+        mk.looks = r;
+        if (dy) { int to = look_row(r, dy); if (to >= 0) mk.row = to; else if (dy > 0) { mk.row = MAKE_ACCEPT; mk.from = r; } }
+        else if (dx > 0) mk.left = 0; else if (!mk.left) mk.left = 1; else mk.row = MAKE_NAMED;
+    } else if (r == MAKE_NAMED) { if (dx > 0) { mk.row = mk.looks; mk.left = 1; } else if (dy > 0) { mk.row = MAKE_ACCEPT; mk.from = r; } }
+    else if (dy < 0) mk.row = r == MAKE_CANCEL ? mk.looks : mk.from;
+    else if (dx) { if (r == MAKE_ACCEPT) mk.row = dx > 0 ? MAKE_CANCEL : MAKE_NAMED; else if (dx < 0) mk.row = MAKE_ACCEPT; else { mk.row = mk.looks; mk.left = 1; } }
+    if (mk.row <= MAKE_PANTS && !(pad_hud.make.rows >> mk.row & 1)) { int to = look_row(mk.row, -1); mk.row = to >= 0 ? to : (to = look_row(mk.row, 1)) >= 0 ? to : MAKE_NAMED; }   /* another character has fewer of them */
+}
+static void change(Ctx *c) { step(c, mk.row, mk.left ? -1 : 1); if (mk.row == MAKE_WHO) { first_look(c); if (!mk.own) suggest(c, 0); } }   /* a name of their own stays */
 int creator_frame(Ctx *c, const int *hit)                            /* hit: the buttons (PAD_* bits) that were pressed */
 {
     static double again; static int way; double now = now_s(), dt = now - mk.last; mk.last = now; if (dt > 0.1) dt = 0.1;
     uint32_t t[2]; double d = dt; memcpy(t, &d, 8); ext_thiscall(c, 0x4f5da6u, mk.it, 2, t);   /* it breathes, though the world stands still */
-    int up = hit[6], down = hit[7], left = hit[8], right = hit[9], ok = hit[0], no = hit[1], done = hit[10], changed = 0, was = mk.row;
+    int up = hit[6], down = hit[7], left = hit[8], right = hit[9], ok = hit[0], no = hit[1], done = hit[10], changed = 0, was = mk.row, side = mk.left;
     float x = pad_state.point_x, y = pad_state.point_y; int w = fabsf(x) > fabsf(y) ? (x > 0.55f ? 4 : x < -0.55f ? 3 : 0) : (y > 0.55f ? 1 : y < -0.55f ? 2 : 0);
     if (w != way) { way = w; again = now + 0.4; } else if (w && now > again) again = now + 0.14; else w = 0;   /* the stick: at once, and again while it is held */
     up |= w == 1; down |= w == 2; left |= w == 3; right |= w == 4;
@@ -155,18 +171,17 @@ int creator_frame(Ctx *c, const int *hit)                            /* hit: the
     }
     if (keys_open()) { if (no) creator_type(c, 27); if (no | done) keys_close(); up = down = left = right = ok = no = done = 0; }   /* the keyboard on the screen has the name; Escape and Return on the real one close it */
     {
-        for (int i = 0; (up || down) && i < MAKE_ROWS; i++) { mk.row = (mk.row + (down ? 1 : MAKE_ROWS - 1)) % MAKE_ROWS; if (pad_hud.make.rows >> mk.row & 1) break; }
-        if (left || right) {
-            int by = right ? 1 : -1; changed = 1;
-            if (mk.row <= MAKE_PANTS) { step(c, mk.row, by); if (mk.row == MAKE_WHO) first_look(c); if (mk.row == MAKE_WHO && !mk.own) suggest(c, 0); }   /* a name of their own stays */
-            else if (mk.row == MAKE_NAMED) suggest(c, by); else mk.row = mk.row == MAKE_ACCEPT ? MAKE_CANCEL : MAKE_ACCEPT;
-        }
+        static double goes_on; static int held;                      /* A held on an arrow goes on */
+        if (up || down) move(0, down ? 1 : -1); else if (left || right) move(right ? 1 : -1, 0);
+        if (hit[2] && mk.row == MAKE_NAMED) { suggest(c, 1); changed = 1; }   /* X: another name */
+        if (ok) { held = mk.row <= MAKE_PANTS; goes_on = now + 0.5; } else if (!(pad_state.p[0].held & PAD_A) || mk.row > MAKE_PANTS) held = 0;
+        else if (held && now > goes_on) { goes_on = now + 0.2; change(c); changed = 1; }
         if (hit[3]) { any_look(c); changed = 1; }   /* Y: any look */
-        if (ok) { if (mk.row == MAKE_NAMED) { write_name(c); changed = 1; } else if (mk.row == MAKE_ACCEPT) done = 1; else if (mk.row == MAKE_CANCEL) no = 1; else { step(c, mk.row, 1); if (mk.row == MAKE_WHO && !mk.own) suggest(c, 0); changed = 1; } }
+        if (ok) { if (mk.row == MAKE_NAMED) { write_name(c); changed = 1; } else if (mk.row == MAKE_ACCEPT) done = 1; else if (mk.row == MAKE_CANCEL) no = 1; else { change(c); changed = 1; } }
     }
     float turn = (pad_state.p[0].held & PAD_RB ? 1.0f : 0) - (pad_state.p[0].held & PAD_LB ? 1.0f : 0); mk.turn += turn * 3 * (float)dt;
     float sn = sinf(mk.turn), cs = cosf(mk.turn), r[9] = {cs, 0, sn, 0, 1, 0, -sn, 0, cs}; for (uint32_t i = 0; i < 9; i++) rt_wf32(G_MEM, mk.it + TURNED + 4 * i, r[i]);
-    if (changed || mk.row != was) { click(c); show(c); }
+    if (changed || mk.row != was || mk.left != side) { click(c); show(c); }
     if (done && !mk.name[strspn(mk.name, " ")]) { done = 0; mk.row = MAKE_NAMED; suggest(c, 0); show(c); }
     if (done && multiplayer(c) && saved_name_taken(c, mk.name)) { done = 0; mk.row = MAKE_NAMED; show(c); note("There is a saved character of that name already."); }   /* the new one's file would take its place */
     if (no && mk.saved) { no = 0; mk.pick = PICK_LIST; mk.row = 0; show(c); }   /* back to the saved ones */

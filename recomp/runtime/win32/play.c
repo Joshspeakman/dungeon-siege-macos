@@ -29,6 +29,7 @@ typedef struct {
     double ordered_at; uint32_t facing_at, cast_on, spell, weapon;          /* the last order, and the enemy it was for: face(); the enemy the last spell was for, and the spell; the hands before a spell was in them */
     uint32_t talks; double talked;                                   /* whom they went to last, to talk or to buy */
     uint32_t seen[16], played, clicks; int down[16]; double since[16];   /* down: pressed in the world, and still held */
+    int told;                                                        /* how to drop out */
     int fell;                                                        /* it is dead, or was: when it is up again it is the selected one again */
     int armed, aiming, nrange; uint32_t range[24]; double pressed, flicked; float flick_x, flick_y;   /* A is down; it marks everybody in range; the stick's last step */
 } Player;
@@ -289,13 +290,16 @@ static void ring(Ctx *c, uint32_t self, const uint32_t *goids, int n, uint32_t c
     for (uint32_t i = 0; i < 7; i++) rt_w32(G_MEM, game + 0xdc + 4 * i, was[i]);
     for (int i = 0; i < m; i++) rt_w32(G_MEM, ASPECT(g[i]) + 0x30, flags[i]);
 }
+int play_bare;                                                       /* View twice: no ring under anybody who is played or selected. What the players aim at keeps its own */
 static void rings(Ctx *c)
 {
-    uint32_t self = c->ecx; ext_thiscall(c, RINGS, self, 0, 0);
+    uint32_t self = c->ecx, db = rt_r32(G_MEM, 0x7a05c8u), chosen_end = db ? rt_r32(G_MEM, db + 4) : 0; int bare = play_bare && pad_state.connected && db;
+    if (bare) rt_w32(G_MEM, db + 4, rt_r32(G_MEM, db));
+    ext_thiscall(c, RINGS, self, 0, 0); if (bare) rt_w32(G_MEM, db + 4, chosen_end);
     uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, top = c->top;
     if (pad_state.connected && pad_state.in_game == 1 && pad_hero) for (int k = 0; k < PLAYERS; k++) {
         Player *p = &players[k]; if (!marks(k)) continue;
-        if (k) ring(c, self, &p->goid, 1, colours[k]);
+        if (k && !play_bare) ring(c, self, &p->goid, 1, colours[k]);
         if (p->aiming) { uint32_t v[24]; int n = 0; for (int i = 0; i < p->nrange; i++) if (p->range[i] != p->target) v[n++] = p->range[i]; ring(c, self, v, n, colours[k]); }
         if (p->target) ring(c, self, &p->target, 1, p->aiming ? PICKED : colours[k]); else if (p->thing) ring(c, self, &p->thing, 1, 0);
     }
@@ -630,7 +634,7 @@ static void roster(Ctx *c, int state, const uint32_t *m, int n)
     arrives(c, m, n);
     for (int k = 1; k < PLAYERS; k++) {
         P = &players[k]; int in = pad_state.p[k].joined && !(pad_state.refused >> k & 1);
-        if (!in) { if (P->in) { P->in = 0; takes(c, 0); say("has left"); LOG("player %d left\n", k + 1); } continue; }
+        if (!in) { if (P->in) { P->in = P->told = 0; takes(c, 0); say("has dropped out"); LOG("player %d left\n", k + 1); } continue; }
         if (P->go || coming.who) continue;
         uint32_t g = next_free(c, players[k - 1].go, 1, m, n);
         if (!g) {                                                    /* nobody is free: they make a character of their own, if the party has room */
@@ -683,7 +687,7 @@ static int buttons(Ctx *c, int state, uint32_t *m, int n)
     if (first && !pad_state.hands) { P->target = P->thing = 0; P->chosen = 0; put_down(); P->played = hero; return state; }
     if (!P->played) {                                                /* the controller's first use here: one of them is played */
         if (first && sel != 1) { select_only(c, hero, m, n); sel = 1; }
-        P->played = hero; if (!first) { char nm[48]; name_of(c, hero, nm, sizeof nm); say("%s", nm); if (front_job(c, MIND(hero)) == k.guard) ext_thiscall(c, FX("?RSStop@GoMind@@QAEXW4eActionOrigin@@@Z"), MIND(hero), 1, &en.human); }
+        P->played = hero; if (!first) { char nm[48]; name_of(c, hero, nm, sizeof nm); if (P->told) say("%s", nm); else { P->told = 1; say("%s.   Hold Menu to drop out", nm); pad_hud.say_until = now + 5; } if (front_job(c, MIND(hero)) == k.guard) ext_thiscall(c, FX("?RSStop@GoMind@@QAEXW4eActionOrigin@@@Z"), MIND(hero), 1, &en.human); }
     } else if (P->played != hero) {
         P->played = hero; P->target = P->thing = 0; P->chosen = 0; put_down();
         if (sel == 1) { char nm[48]; name_of(c, hero, nm, sizeof nm); say("%s", nm); if (front_job(c, MIND(hero)) == k.guard) ext_thiscall(c, FX("?RSStop@GoMind@@QAEXW4eActionOrigin@@@Z"), MIND(hero), 1, &en.human); }
@@ -744,7 +748,8 @@ int play_frame(Ctx *c, int state, uint32_t *m, int n)                 /* state a
         int hit[16]; for (int b = 0; b < 16; b++) { hit[b] = pad_state.p[0].press[b] != players[0].seen[b]; players[0].seen[b] = pad_state.p[0].press[b]; players[0].down[b] = 2; }
         make(c, state, hit); P = players; if (creator_open()) return 4; state = 1;
     }
-    static int hello; if (hello != pad_state.hello && state == 1) { hello = pad_state.hello; say("Another controller: press A on it to join in"); }
+    static int hello; if (hello != pad_state.hello && state == 1 && now_s() > pad_hud.say_until) { hello = pad_state.hello; say("Another controller: press A on it to join in"); }
+    static uint32_t marks_seen; if (marks_seen != pad_state.marks) { if ((pad_state.marks - marks_seen) & 1) play_bare ^= 1; marks_seen = pad_state.marks; play_say(pad_state.marks_by, play_bare ? "Markers hidden.   View twice: shown again" : "Markers shown"); }
     for (int k = 0; k < PLAYERS; k++) { P = &players[k]; view_for(k); if (!k || P->go) state = buttons(c, state, m, n); }
     for (int k = 0; k < PLAYERS; k++) { P = &players[k]; view_for(k); show_target(c); }
     P = players; view_for(0); if (P->go) rumble_frame(c); return state;

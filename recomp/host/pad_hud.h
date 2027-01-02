@@ -96,12 +96,12 @@ static void hud_middle(CGContextRef g, const HudFont *f, NSString *s, int x, int
 static void hud_end(CGContextRef g, CALayer *l) { CGImageRef im = CGBitmapContextCreateImage(g); l.contents = (__bridge id)im; CGImageRelease(im); CGContextRelease(g); }
 
 // ---------------------------------------------------------------- what is shown
-static CALayer *hud_root, *hud_box, *hud_say, *hud_panel, *hud_make, *hud_keys, *hud_down[PLAYERS];
+static CALayer *hud_root, *hud_box, *hud_say, *hud_panel, *hud_make, *hud_keys, *hud_down[PLAYERS], *hud_go[PLAYERS];
 static CALayer *hud_layer(void) { CALayer *l = [CALayer layer]; l.magnificationFilter = l.minificationFilter = kCAFilterLinear; [hud_root addSublayer:l]; return l; }
 static void hud_build(NSView *v)
 {
     hud_root = [CALayer layer]; hud_root.zPosition = 100; [v.layer addSublayer:hud_root];
-    hud_box = hud_layer(); hud_say = hud_layer(); hud_panel = hud_layer(); hud_make = hud_layer(); hud_keys = hud_layer(); hud_keys.zPosition = 1; for (int k = 0; k < PLAYERS; k++) hud_down[k] = hud_layer();
+    hud_box = hud_layer(); hud_say = hud_layer(); hud_panel = hud_layer(); hud_make = hud_layer(); hud_keys = hud_layer(); hud_keys.zPosition = 1; for (int k = 0; k < PLAYERS; k++) { hud_down[k] = hud_layer(); hud_go[k] = hud_layer(); }
 }
 static void hud_place(CALayer *l, int x, int y, int w, int h, double u, CGSize sz) { l.frame = CGRectMake(x * u, sz.height - (y + h) * u, w * u, h * u); }   // u: points of the window for one of the game's
 #define HUD_TOP 28                                       // below the line where the game writes its messages
@@ -124,6 +124,14 @@ static void hud_fallen(const PadHud *h, int k, int several, int cx, int y, doubl
 {
     NSString *s = several ? [NSString stringWithFormat:@"Player %d:  A: Respawn as Ghost", k + 1] : @"A: Respawn as Ghost"; int w = hud_width(&hud_text, s) + 24, tall = 25; w += w & 1;
     CGContextRef g = hud_begin(w, tall); hud_frame(g, 0, 0, w, tall); hud_write(g, &hud_text, s, 12, 5); hud_end(g, hud_down[k]); hud_place(hud_down[k], cx - w / 2, y, w, tall, u, sz);
+}
+static void hud_leaving(int k, float way, int cx, int y, double u, CGSize sz)   // Menu is held: how long until they have dropped out
+{
+    NSString *s = [NSString stringWithFormat:@"Player %d:   Keep holding Menu to drop out", k + 1]; int text = hud_width(&hud_text, s), w = text + 50, tall = 41; w += w & 1;
+    CGContextRef g = hud_begin(w, tall); hud_frame(g, 0, 0, w, tall); hud_part(g, &hud_lamp[k], 0, 0, 16, 16, 12, 5, 16, 16); hud_write(g, &hud_text, s, 36, 5);
+    CGContextSetRGBFillColor(g, 0, 0, 0, 1); CGContextFillRect(g, CGRectMake(12, 9, w - 24, 7)); const uint8_t *t = hud_tint[k];
+    CGContextSetRGBFillColor(g, t[0] / 255.0, t[1] / 255.0, t[2] / 255.0, 1); CGContextFillRect(g, CGRectMake(13, 10, (w - 26) * fmin(1, way), 5));
+    hud_end(g, hud_go[k]); hud_place(hud_go[k], cx - w / 2, y, w, tall, u, sz);
 }
 static void hud_orders(const PadHud *h, double u, CGSize sz)   // ten buttons round the name of the one they are for, each where the stick points for it
 {
@@ -192,18 +200,18 @@ static void hud_maker(const PadHud *h, double u, CGSize sz)   // "Create New Cha
     // the name
     int over = row == MAKE_NAMED, ny = by + 74; NSString *name = [[NSString alloc] initWithCString:h->make.name encoding:NSWindowsCP1252StringEncoding] ?: @"";
     hud_middle(g, &hud_small, @"Enter Hero Name", L + LW / 2, ny - 20); hud_frame(g, L + 18, ny, LW - 36, 24);
-    hud_draw(g, over ? HOVER_L : ARROW_L, L, ny + 4, 0, 0); hud_draw(g, over ? HOVER_R : ARROW_R, L + LW - 16, ny + 4, 0, 0);
+    if (over) hud_plate(g, 1, @"", L + 22, ny + 4, LW - 44);
     hud_middle(g, &hud_small, name, L + LW / 2, ny + 6);
-    if (over) hud_middle(g, &hud_small, @"A: Write it", L + LW / 2, ny + 32);
+    if (over) hud_middle(g, &hud_small, @"A: Write it     X: Another", L + LW / 2, ny + 32);
     // the looks
     hud_frame(g, R, by, RW, bh);
     for (int i = 0; i <= MAKE_PANTS; i++) {
         int y = by + 17 + i * 26, on = h->make.rows >> i & 1, at = row == i; CGContextSetAlpha(g, on ? 1 : 0.35);
-        if (at) hud_plate(g, 1, words[i], R + 36, y, RW - 72); else hud_middle(g, &hud_small, words[i], R + RW / 2, y + 2);
-        hud_draw(g, at ? HOVER_L : ARROW_L, R + 18, y, 0, 0); hud_draw(g, at ? HOVER_R : ARROW_R, R + RW - 34, y, 0, 0); CGContextSetAlpha(g, 1);
+        if (at) hud_plate(g, 0, words[i], R + 36, y, RW - 72); else hud_middle(g, &hud_small, words[i], R + RW / 2, y + 2);
+        hud_draw(g, at && h->make.left ? HOVER_L : ARROW_L, R + 18, y, 0, 0); hud_draw(g, at && !h->make.left ? HOVER_R : ARROW_R, R + RW - 34, y, 0, 0); CGContextSetAlpha(g, 1);
     }
     hud_plate(g, row == MAKE_ACCEPT, @"Accept", MAKE_W / 2 - 148, by + bh + 10, 140); hud_plate(g, row == MAKE_CANCEL, @"Cancel", MAKE_W / 2 + 8, by + bh + 10, 140);
-    hud_middle(g, &hud_small, h->make.note[0] ? @(h->make.note) : @"D-pad: Choose     LB, RB: Turn     Y: Random look     Menu: Accept     B: Cancel", MAKE_W / 2, MAKE_H - 21);
+    hud_middle(g, &hud_small, h->make.note[0] ? @(h->make.note) : @"D-pad: Choose     A: Change     LB, RB: Turn     Y: Random look     Menu: Accept     B: Cancel", MAKE_W / 2, MAKE_H - 21);
     hud_end(g, hud_make); uint32_t mw, mh; dsr_mode_size(&mw, &mh); hud_place(hud_make, (int)mw / 2 - MAKE_W / 2, (int)mh / 2 - MAKE_H / 2, MAKE_W, MAKE_H, u, sz);
 }
 static void hud_keyboard(const PadHud *h, int half, double u, CGSize sz)   // the keyboard on the screen: the text, the keys, and what can be done with it, each with its button (runtime/win32/keys.c)
@@ -243,13 +251,14 @@ static void hud_update(NSView *v)
     for (int k = 0; k < PLAYERS; k++) there += h.players >> k & 1;
     h.p[0].target[sizeof h.p[0].target - 1] = 0; name = live && there < 2 && h.p[0].target[0] && pad_state.in_game == 1;   // one player only: with several, the rings on the ground say who is after what
     double left = live ? h.say_until - now : 0; int downs = 0, half = pad_state.split; static int halves; for (int k = 0; k < PLAYERS; k++) if (live && h.p[k].down && !h.make.open && pad_state.in_game == 1) downs |= 1 << k;
+    int goes = 0; for (int k = 1; k < PLAYERS; k++) if (live && pad_state.p[k].leaving > 0) goes |= 1 << k;
     int keys = pad_state.connected && h.keys.open; h.keys.title[sizeof h.keys.title - 1] = h.keys.text[sizeof h.keys.text - 1] = 0;   // in the front end, too
-    if (!hud_root) { if (!keys && (!live || (!name && !downs && left <= 0 && !h.orders && !h.make.open))) return; hud_build(v); }
+    if (!hud_root) { if (!keys && (!live || (!name && !downs && !goes && left <= 0 && !h.orders && !h.make.open))) return; hud_build(v); }
     CGSize sz = v.bounds.size; uint32_t mw, mh; dsr_mode_size(&mw, &mh); if (!mw || !mh) return;
     int changed = seq != h.seq || !CGSizeEqualToSize(size, sz) || wide != mw || half != halves; halves = half; seq = h.seq; size = sz; wide = mw;
     double u = fmin(sz.width / mw, sz.height / mh); CGRect in = CGRectMake((sz.width - mw * u) / 2, (sz.height - mh * u) / 2, mw * u, mh * u); sz = in.size;   // where the game's picture is (main.m: as large as fits)
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    hud_root.hidden = !keys && !name && !downs && left <= 0 && !(live && (h.orders || h.make.open));
+    hud_root.hidden = !keys && !name && !downs && !goes && left <= 0 && !(live && (h.orders || h.make.open));
     if (!hud_root.hidden) {
         hud_root.frame = in; int bar = h.p[0].foe ? (int)(h.p[0].life * 256) : -1; hud_box.hidden = !name;
         if (name && (changed || bar != bars)) { bars = bar; hud_target(&h, (int)mw / 2, u, sz); }
@@ -257,6 +266,10 @@ static void hud_update(NSView *v)
         for (int k = 0, line = 0; k < PLAYERS; k++) {
             hud_down[k].hidden = !(downs >> k & 1); if (hud_down[k].hidden) continue;
             int side = !half || k > 1 ? 0 : (k == 0) == (half == 1) ? -1 : 1; if (changed) hud_fallen(&h, k, there > 1, (int)mw / 2 + side * (int)mw / 4, (int)mh * 3 / 5 + (side ? 0 : line++) * 30, u, sz);
+        }
+        for (int k = 1, line = 0; k < PLAYERS; k++) {
+            hud_go[k].hidden = !(goes >> k & 1); if (hud_go[k].hidden) continue;
+            int side = !half || k > 1 ? 0 : half == 1 ? 1 : -1; hud_leaving(k, pad_state.p[k].leaving, (int)mw / 2 + side * (int)mw / 4, (int)mh * 7 / 10 + (side ? 0 : line++) * 46, u, sz);
         }
         hud_say.opacity = left <= 0 || h.orders || h.make.open ? 0 : left < 0.4 ? left / 0.4 : 1;
         hud_panel.hidden = !(live && h.orders); if (changed && h.orders) hud_orders(&h, u, sz);

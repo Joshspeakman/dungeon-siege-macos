@@ -24,6 +24,7 @@ names below are the Xbox ones.
 | Left stick pressed | Map |
 | Menu | Pause. Held: the game's menu |
 | View | Inventory |
+| View twice | Hides the rings under the players, or shows them again |
 | View and Menu held for 1.5 s | Quit the game |
 
 The nearest enemy ahead of the hero is the target. It has a red mark on the ground, and its name and health are at the
@@ -127,8 +128,11 @@ single-player game, from its first minute on, and needs no setting.
 
 - **Join:** press A or Menu on another controller while the game is being played. It takes the next character nobody plays.
   When there is none, the player makes a new one (below). A pack mule is nobody's to play.
-- **Leave:** hold Menu on that controller for a second, or switch it off. The character is a companion again. When the
-  first player's controller is switched off, the next player goes on in their place.
+- **Drop out:** hold Menu on that controller for a second and a half, or switch it off. A bar on the screen fills meanwhile,
+  and letting go before it is full cancels. It works while the game is paused, too. The character is a companion again. For
+  the first player a held Menu is the game's menu: switching their controller off lets the next player go on in their place.
+- **Rings:** View pressed twice by any player hides the rings under everybody's characters, or shows them again. It is
+  remembered for the next time. The marks for targets stay.
 - **Change character:** D-pad left and right, among the characters nobody plays.
 
 **A new character.** The window is the multiplayer game's "Create New Character", with the same characters: farm boy, farm
@@ -137,9 +141,10 @@ open.
 
 | Button | |
 |---|---|
-| D-pad or a stick, up and down | Character, head, skin, hair, shirt, pants, name, Accept, Cancel |
-| D-pad or a stick, left and right | Change it |
+| D-pad or a stick | To the next part of the window that way: the name is on the left, the looks with their arrows on the right, Accept and Cancel below |
+| A on an arrow | Changes the character, head, skin, hair, shirt or pants. Held, it goes on |
 | A on the name | Opens the [keyboard on the screen](#writing-with-a-controller) |
+| X on the name | Another suggested name |
 | LB, RB | Turn the character |
 | Y | A random look |
 | Menu | Accept |

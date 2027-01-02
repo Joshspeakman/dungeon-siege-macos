@@ -16,6 +16,7 @@ typedef struct {
     int pulling;            /* host: the right stick is held in and the walking stick moves the camera: to or away from the hero, */
     float pull;             /*       -1 (away) .. 1 (nearer); x and y are 0 meanwhile */
     int view;               /* game: their camera, as PadState.view */
+    float leaving;          /* host: Menu is held to drop out, 0..1 of the way there; 0: it isn't */
 } PadPlayer;
 enum { SHOCKS = 16 };
 typedef struct {            /* what a player's hands feel (rumble.c): the last SHOCKS of them, the newest at n - 1 */
@@ -44,6 +45,8 @@ typedef struct {
     uint32_t clicked;       /* host: how often A was pressed in a menu or window: on a text box that opens the keyboard on the screen (keys.c) */
     int by;                 /* host: the player who pressed A last */
     uint32_t keyed[16];     /* host: while that keyboard is open, how often each button of the player who has it has gone down. Nobody's buttons do anything else then */
+    uint32_t marks;         /* host: one more each time View is pressed twice: the rings under the players go, or come back (play.c) */
+    int marks_by;           /* host: whose View it was */
     uint32_t to;            /* game: one more each time the pointer is to be moved by by_x, by_y (game pixels) */
     int by_x, by_y;
     int trades;             /* game: a shop is open: Y buys and sells */
@@ -98,7 +101,7 @@ typedef struct {
     int many;               /* there is a choice of whom */
     struct {                /* a character is being made: */
         int open, player;   /* for whom */
-        int row;            /* MAKE_* */
+        int row, left;      /* MAKE_*; of a row with two arrows the left one, not the right one */
         uint32_t rows;      /* the rows where there is something to choose (bit k) */
         char name[MAKE_NAME + 2];
         char note[64];      /* why it can't be, in place of the help */

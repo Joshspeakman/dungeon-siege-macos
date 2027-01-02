@@ -494,23 +494,26 @@ static int splitting(Ctx *c, Shot game, float tx, double now, double dt)
 }
 /* How far behind the hero each player has put the camera, in metres, is kept in the data folder (camera.txt), one line for
  * each player. It is written once it has stood still for a moment. */
-static char pulls_file[1024]; static float pulls_kept[PLAYERS];
+static char pulls_file[1024]; static float pulls_kept[PLAYERS]; extern int play_bare; static int bare_kept;   /* play.c: no rings under the players; kept there as well */
 void view_init(const char *data_dir)                                 /* before the game runs (host/main.m) */
 {
     snprintf(pulls_file, sizeof pulls_file, "%s/camera.txt", data_dir); FILE *f = fopen(pulls_file, "r"); if (!f) return;
     char line[128]; int k; float m;
     while (fgets(line, sizeof line, f)) if (sscanf(line, "player %d: %f", &k, &m) == 2 && k >= 1 && k <= PLAYERS && m > 0.1f && m < 1000)
         pulls_kept[k - 1] = cams[k - 1].pull = fmaxf(PULL_IN, fminf(PULL_OUT, logf(m / views[VIEW_SHOULDER].back)));
+        else if (!strncmp(line, "markers: hidden", 15)) play_bare = bare_kept = 1;
     fclose(f);
 }
 static void keep_pulls(double now)
 {
     static float last[PLAYERS]; static double at; int changed = 0;
     for (int k = 0; k < PLAYERS; k++) { if (cams[k].pull != last[k]) { last[k] = cams[k].pull; at = now; } changed |= fabsf(cams[k].pull - pulls_kept[k]) > 0.005f; }
-    if (!changed || now - at < 0.3 || !pulls_file[0]) return;
+    changed |= play_bare != bare_kept; if (!changed || now - at < 0.3 || !pulls_file[0]) return;
     for (int k = 0; k < PLAYERS; k++) pulls_kept[k] = cams[k].pull;
+    bare_kept = play_bare;
     char tmp[1040]; snprintf(tmp, sizeof tmp, "%s.new", pulls_file); FILE *f = fopen(tmp, "w"); if (!f) return;
     for (int k = 0; k < PLAYERS; k++) fprintf(f, "player %d: %.2f\n", k + 1, views[VIEW_SHOULDER].back * expf(cams[k].pull));
+    fprintf(f, "markers: %s\n", play_bare ? "hidden" : "shown");
     int bad = ferror(f); if (fclose(f) || bad || rename(tmp, pulls_file)) remove(tmp); else LOG("the camera's distances are kept\n");
 }
 static void shoot(Ctx *c)

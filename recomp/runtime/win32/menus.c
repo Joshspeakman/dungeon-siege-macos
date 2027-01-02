@@ -136,6 +136,19 @@ static int first_stop(void)                                           /* what is
     }
     return best;
 }
+/* Where a hero is made, the name is beside the arrows for the looks, though not at their height: to the side from an arrow is
+ * the name, and in the multiplayer game's window back again. -1: it is no such screen, or another stop */
+static int to_name(int at, int dx)
+{
+    static const struct { const char *box, *left, *right, *back; } heroes[] = {{"name_edit_box", "_left", "_right", 0}, {"staging_char_name_edit_box", "button_prev_", 0, "button_prev_"}};
+    for (size_t h = 0; h < 2; h++) for (int box = 0; box < nstops; box++) if (!strcmp(TEXT(stops[box].w + NAME), heroes[h].box)) {
+        const char *nm = TEXT(stops[at].w + NAME), *arrow = dx > 0 ? heroes[h].right : heroes[h].left; int top = -1;
+        if (at != box) return arrow && !strncmp(nm, "button_", 7) && strstr(nm, arrow) ? box : -1;
+        for (int i = 0; dx > 0 && heroes[h].back && i < nstops; i++) if (!strncmp(TEXT(stops[i].w + NAME), heroes[h].back, strlen(heroes[h].back)) && (top < 0 || stops[i].t < stops[top].t)) top = i;
+        return top;
+    }
+    return -1;
+}
 static void step(Ctx *c, int dx, int dy)
 {
     int x = way.on ? way.x : (int)W(SHELL() + 0x78), y = way.on ? way.y : (int)W(SHELL() + 0x7c), at = -1;
@@ -149,6 +162,7 @@ static void step(Ctx *c, int dx, int dy)
         if (dy && scroll(c, s, dy)) return;
     }
     int k = at >= 0 ? next(stops[at].l, stops[at].t, stops[at].r, stops[at].b, stops[at].w, stops[at].row, dx, dy) : next(x, y, x, y, 0, -1, dx, dy);
+    int hero = at >= 0 && dx ? to_name(at, dx) : -1; if (hero >= 0) k = hero;
     if (at < 0) {                                                     /* the pointer is on nothing, and nowhere near it: to the first thing there is */
         int near = 0; for (int i = 0; i < nstops; i++) near |= x > stops[i].l - 60 && x < stops[i].r + 60 && y > stops[i].t - 60 && y < stops[i].b + 60;
         if (k < 0 || !near) k = first_stop();
