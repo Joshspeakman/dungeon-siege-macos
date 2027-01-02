@@ -18,9 +18,10 @@ is the exact build it supports. There are two ways to install:
 - **Build from source** with `./install.sh` (below): also installs from the GOG offline installer or a Steam depot,
   adds Legends of Aranna, mods, Yesterhaven and the benchmark in one command, and installs the Nightly app.
 
-**Version 1.0.** The single-player campaign, multiplayer (with Mac and Windows players) and the Legends of Aranna
+**Version 1.0.1.** The single-player campaign, multiplayer (with Mac and Windows players) and the Legends of Aranna
 expansion all play; see [Known issues](#known-issues). New in 1.0: game controllers, two more camera views, up to four
-players at one Mac, split screen for two, and online games with several players on each Mac. Every release is on the
+players at one Mac, split screen for two, and online games with several players on each Mac. 1.0.1 adds a keyboard on the
+screen for controllers, a bar for dropping out, and rings that can be hidden. Every release is on the
 [releases page](https://github.com/Joshspeakman/dungeon-siege-macos/releases), and the guides are in the
 [wiki](https://github.com/Joshspeakman/dungeon-siege-macos/wiki).
 
@@ -44,12 +45,13 @@ The step-by-step guide is **[docs/INSTALL.md](docs/INSTALL.md)**. The sections b
 ## Controllers and couch co-op
 
 - **Controllers.** Any controller macOS supports (Xbox, PlayStation, Switch Pro, MFi). The stick walks the hero, holding
-  A aims, X and Y cast, and the D-pad goes through every menu, shop and inventory. It rumbles with blows and shaking
-  ground.
+  A aims, X and Y cast, and the D-pad goes through every menu, shop and inventory. Names and other text are written
+  with a small keyboard on the screen. It rumbles with blows and shaking ground.
 - **Three camera views.** The game's own, over the shoulder with a distance you set, and first person. Press the right
   stick to change.
 - **Up to four players at one Mac.** Press A on another controller to join, at any time. A new player takes a companion or
-  makes a character, and can leave whenever they like.
+  makes a character, and drops out by holding Menu until a bar is full. View pressed twice hides the rings under the
+  players.
 - **Split screen for two.** The screen splits when two players walk apart or pick different views, and joins again when
   they meet. Each player has their own camera.
 - **Online too.** Several people at one Mac can host or join an internet game together, each with their own saved
@@ -369,8 +371,8 @@ builds play together ([docs/MULTIPLAYER.md](docs/MULTIPLAYER.md#windows-and-linu
     both directions and over the internet; a native Windows PC hasn't been tried yet.
   - When a player joins, the host's chat shows "... has entered the game" followed by "... has left the game",
     although the player stays.
-  - Several players at one Mac in an online game were tested between two copies of the Mac app. Windows hosts and guests
-    haven't been tried with that yet.
+  - Several players at one Mac in an online game were tested between two copies of the Mac app. PCs with the original
+    Windows game haven't been tried with that yet.
 - **Around the Notch** uses a borderless window rather than macOS full screen.
 - **The front-end menus** are 800×600 by the game's design and are shown with bars at the sides; the game world uses
   the chosen resolution.

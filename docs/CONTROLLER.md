@@ -200,7 +200,7 @@ else's game. The players at other computers see all of their characters, with na
 - The game's summary at the end lists the first character of each computer.
 
 On a guest's Mac the host's game makes the new character, so it can take a moment to appear. This has been tested between
-two copies of the Mac app, and between a Mac and a Windows PC with two players at each, with either of them as the host.
+two copies of the Mac app. PCs with the original Windows game haven't been tried with more than one player at the Mac.
 
 ## The views
 
